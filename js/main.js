@@ -1,0 +1,53 @@
+// main.js — 启动与屏幕切换
+(function (global) {
+  'use strict';
+
+  function boot() {
+    var PVZ = global.PVZ;
+    var meta = PVZ.storage.loadMeta();
+    var audio = PVZ.createAudio({ muted: meta.muted });
+    var battle = null;
+    var menus = null;
+    var current = null;
+
+    function showScreen(name) {
+      if (current === 'battle' && name !== 'battle' && battle) battle.hide();
+      var screens = document.querySelectorAll('.screen');
+      for (var i = 0; i < screens.length; i += 1) screens[i].classList.remove('active');
+      var target = document.getElementById('screen-' + name);
+      if (target) target.classList.add('active');
+      current = name;
+      if (name === 'battle' && battle) battle.show();
+      if (name === 'title' && menus) menus.refreshTitle();
+      if (name === 'chapters' && menus) menus.refreshChapters();
+    }
+
+    battle = PVZ.createBattle({
+      audio: audio,
+      onExit: function () { showScreen('chapters'); }
+    });
+
+    menus = PVZ.createMenus({
+      audio: audio,
+      battle: battle,
+      showScreen: showScreen
+    });
+
+    var overlay = document.getElementById('overlay');
+    if (overlay) {
+      overlay.addEventListener('pointerdown', function (e) {
+        if (e.target === overlay && overlay.dataset.dismissible === '1') PVZ.ui.closeModal();
+      });
+    }
+
+    document.addEventListener('pointerdown', function () { audio.unlock(); }, { passive: true });
+
+    showScreen('title');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+}(typeof window !== 'undefined' ? window : globalThis));

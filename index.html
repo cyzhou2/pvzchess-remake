@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>植物大战僵尸国际象棋版</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- 标题（95 版 PvZ 风格） -->
+    <section id="screen-title" class="screen active">
+      <div class="title-sky">
+        <div class="sun"></div>
+        <div class="cloud c1"></div>
+        <div class="cloud c2"></div>
+        <div class="cloud c3"></div>
+        <div class="title-lawn"></div>
+        <div class="title-house">
+          <div class="house-roof"></div>
+          <div class="house-body">
+            <span class="house-window w1"></span>
+            <span class="house-window w2"></span>
+            <span class="house-door"></span>
+          </div>
+        </div>
+        <div class="zombie-walk">
+          <i class="zw z1"></i><i class="zw z2"></i><i class="zw z3"></i>
+        </div>
+      </div>
+      <div class="title-content">
+        <div class="game-logo">
+          <span class="logo-main">植物大战僵尸</span>
+          <span class="logo-sub">国际象棋版</span>
+          <span class="logo-tag">CHESS GARDEN</span>
+        </div>
+        <div class="title-menu">
+          <button id="btn-mode-20day" class="btn title-btn" type="button">20 天模式</button>
+          <button id="btn-mode-endless" class="btn title-btn" type="button">无尽模式<span class="btn-tag">敬请期待</span></button>
+          <button id="btn-title-help" class="btn title-btn sub" type="button">玩法说明</button>
+        </div>
+        <p class="title-progress" id="title-progress">最高到达：第 1 天</p>
+      </div>
+      <div class="title-corner">
+        <button id="btn-title-sound" class="btn icon-btn" type="button">音效：开</button>
+        <button id="btn-title-reset" class="btn icon-btn" type="button">重置进度</button>
+      </div>
+      <div class="title-footer">publisher: cyzhou2</div>
+    </section>
+
+    <!-- 章节选择 -->
+    <section id="screen-chapters" class="screen">
+      <div class="chapters-wrap">
+        <header class="chapters-head">
+          <button id="btn-chapters-back" class="btn icon-btn" type="button">← 返回</button>
+          <h1>选择章节</h1>
+          <button id="btn-chapters-sound" class="btn icon-btn" type="button">音效：开</button>
+        </header>
+        <p class="chapters-sub" id="chapters-sub"></p>
+        <div id="chapter-cards" class="chapter-cards"></div>
+      </div>
+    </section>
+
+    <!-- 占位页（无尽模式 / 第二-五章） -->
+    <section id="screen-placeholder" class="screen">
+      <div class="placeholder-card">
+        <div class="placeholder-glyph" id="placeholder-glyph">♟</div>
+        <h1 id="placeholder-title">内容制作中</h1>
+        <p id="placeholder-text">敬请期待</p>
+        <button id="btn-placeholder-back" class="btn primary" type="button">返回</button>
+      </div>
+    </section>
+
+    <!-- 战斗 -->
+    <section id="screen-battle" class="screen">
+      <header class="battle-top">
+        <div class="battle-top-left">
+          <span class="battle-title-bar">第一章 · 白天 · 前院草坪</span>
+          <div class="battle-hud" id="battle-hud"></div>
+        </div>
+        <div class="battle-top-right">
+          <button id="btn-battle-sound" class="btn icon-btn" type="button">音效：开</button>
+          <button id="btn-battle-help" class="btn icon-btn" type="button">说明</button>
+          <button id="btn-battle-menu" class="btn icon-btn" type="button">菜单</button>
+        </div>
+      </header>
+      <div class="species-bar" id="species-bar"></div>
+      <div class="battle-main">
+        <div class="board-col">
+          <div class="board-wrap" id="board-wrap">
+            <canvas id="battle-canvas"></canvas>
+          </div>
+          <div class="battle-message" id="battle-message">准备开始…</div>
+        </div>
+        <aside class="battle-side" id="battle-panel"></aside>
+      </div>
+    </section>
+
+  </div>
+
+  <div id="overlay" class="overlay hidden"></div>
+  <div id="cursor-ghost" class="cursor-ghost hidden"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/board.js"></script>
+  <script src="js/errors.js"></script>
+  <script src="js/upgrades.js"></script>
+  <script src="js/promotion.js"></script>
+  <script src="js/rules.js"></script>
+  <script src="js/combat.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/shop.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/progression.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/ui-kit.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/replay.js"></script>
+  <script src="js/battle.js"></script>
+  <script src="js/menus.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

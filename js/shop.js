@@ -1,0 +1,234 @@
+// shop.js — 商店经济：买植物 / 半价卖出 / 布局调整 / 6 种道具 / 波次收入 / 吸血书
+(function (global) {
+  'use strict';
+
+  var IS_NODE = (typeof module !== 'undefined' && module.exports);
+  var D = IS_NODE ? require('./data.js') : global.PVZ.D;
+  var B = IS_NODE ? require('./board.js') : global.PVZ.board;
+  var E = IS_NODE ? require('./errors.js') : global.PVZ;
+  var U = IS_NODE ? require('./upgrades.js') : global.PVZ.upgrades;
+  var UP = IS_NODE ? require('./upgrades.js') : global.PVZ.upgrades;
+
+  var KIND = D.KIND;
+  var OWNER = D.OWNER;
+  var PHASE = D.PHASE;
+  var MODE = D.MODE;
+  var REASON = E.REASON;
+  var PLANT_KINDS = [KIND.PAWN, KIND.KNIGHT, KIND.BISHOP, KIND.ROOK, KIND.QUEEN];
+
+  function countKind(board, kind) {
+    var n = 0;
+    B.listPieces(board).forEach(function (p) { if (p.kind === kind) n += 1; });
+    return n;
+  }
+
+  // 兵只能落第 2 行；其余限白方 1-4 行
+  function canPlantAtRow(kind, row) {
+    if (kind === KIND.PAWN) return row === D.PAWN_PLANT_ROW;
+    return row >= D.PLANT_ROW_MIN && row <= D.PLANT_ROW_MAX;
+  }
+
+  function buyAndPlacePlant(state, kind, row, col) {
+    if (PLANT_KINDS.indexOf(kind) < 0) throw E.gameError(REASON.NOT_PLANT_KIND);
+    if (!B.isInBounds(row, col)) throw E.gameError(REASON.OUT_OF_BOUNDS);
+    if (!canPlantAtRow(kind, row)) {
+      if (kind === KIND.PAWN) throw E.gameError(REASON.PAWN_ROW_ONLY, { row: D.PAWN_PLANT_ROW });
+      throw E.gameError(REASON.OUT_OF_PLANT_BOUNDS);
+    }
+    if (B.getCell(state.board, row, col) !== null) throw E.gameError(REASON.CELL_OCCUPIED);
+    if (countKind(state.board, kind) >= D.PLANTS[kind].maxCount) {
+      throw E.gameError(REASON.KIND_MAX_COUNT_REACHED, { kind: kind });
+    }
+    var price = D.PLANTS[kind].cost;
+    if (state.gold < price) {
+      throw E.gameError(REASON.INSUFFICIENT_GOLD, { need: price, have: state.gold });
+    }
+    state.gold -= price;
+    var piece = B.createPiece({ kind: kind, row: row, col: col, level: state.species.level[kind] });
+    B.setCell(state.board, row, col, piece);
+    return piece;
+  }
+
+  // 半价卖出（残血可，王不可）
+  function sellPlant(state, row, col) {
+    var piece = B.getCell(state.board, row, col);
+    if (!piece) throw E.gameError(REASON.RECYCLE_EMPTY_CELL);
+    if (piece.owner !== OWNER.PLANT) throw E.gameError(REASON.RECYCLE_NOT_OWN);
+    if (piece.kind === KIND.KING) throw E.gameError(REASON.KING_CANNOT_BE_RECYCLED);
+    var refund = Math.floor(D.PLANTS[piece.kind].cost * D.ECONOMY.SELL_REFUND_RATIO);
+    state.gold += refund;
+    B.setCell(state.board, row, col, null);
+    return refund;
+  }
+
+  // 布局调整：不花金币；兵仍限第 2 行
+  function relocatePlant(state, from, to) {
+    if (state.phase !== PHASE.PLACEMENT) throw E.gameError(REASON.NOT_PLACEMENT_PHASE);
+    var piece = B.getCell(state.board, from.row, from.col);
+    if (!piece || piece.owner !== OWNER.PLANT) throw E.gameError(REASON.NOT_PLANT_KIND);
+    if (!B.isInBounds(to.row, to.col)) throw E.gameError(REASON.OUT_OF_BOUNDS);
+    if (!canPlantAtRow(piece.kind, to.row)) {
+      if (piece.kind === KIND.PAWN) throw E.gameError(REASON.PAWN_ROW_ONLY, { row: D.PAWN_PLANT_ROW });
+      throw E.gameError(REASON.OUT_OF_PLANT_BOUNDS);
+    }
+    if (B.getCell(state.board, to.row, to.col) !== null) throw E.gameError(REASON.CELL_OCCUPIED);
+    B.setCell(state.board, from.row, from.col, null);
+    piece.row = to.row;
+    piece.col = to.col;
+    B.setCell(state.board, to.row, to.col, piece);
+    return piece;
+  }
+
+  function goldGainerCount(state) {
+    return state.ownedItems.GOLD_GAINER + state.ownedItems.GOLD_GAINER_PLUS;
+  }
+
+  function cartX8Price(state) {
+    return state.ownedItems.FREE_CART_X8 > 0 ? 0 : D.ITEMS.CART_X8.cost;
+  }
+
+  function vampireBookPrice(state) {
+    return D.ITEMS.VAMPIRE_BOOK.cost * Math.pow(D.ECONOMY.VAMPIRE_PRICE_GROWTH_BASE, state.ownedItems.VAMPIRE_BOOK);
+  }
+
+  // 前置校验 + 实付价（无副作用）
+  function resolvePurchase(state, itemId, arg) {
+    var cfg = D.ITEMS[itemId];
+    if (!cfg) throw new Error('unknown item: ' + itemId);
+    if (itemId === 'SUPER_POTION') {
+      if (!arg) throw E.gameError(REASON.INVALID_ACTION);
+      if (state.species.level[arg] >= D.PLANTS[arg].maxLevel) {
+        throw E.gameError(REASON.MAX_LEVEL_REACHED, { kind: arg });
+      }
+    }
+    if (itemId === 'GOLD_GAINER' || itemId === 'GOLD_GAINER_PLUS') {
+      if (goldGainerCount(state) >= D.ECONOMY.GOLD_GAINER_TOTAL_MAX) {
+        throw E.gameError(REASON.GOLD_GAINER_ALREADY_OWNED);
+      }
+    }
+    if (itemId === 'CART' && (!arg || typeof arg.col !== 'number')) {
+      throw E.gameError(REASON.INVALID_ACTION);
+    }
+    if (itemId === 'CART_X8') return cartX8Price(state);
+    if (itemId === 'VAMPIRE_BOOK') {
+      if (state.mode !== MODE.ENDLESS) throw E.gameError(REASON.VAMPIRE_BOOK_ENDLESS_ONLY);
+      if (state.ownedItems.VAMPIRE_BOOK >= D.ECONOMY.VAMPIRE_BOOK_MAX_LEVEL) {
+        throw E.gameError(REASON.VAMPIRE_BOOK_AT_MAX);
+      }
+      return vampireBookPrice(state);
+    }
+    return cfg.cost;
+  }
+
+  // 购买道具；返回 { itemId, price, clearedZombies, refund? }
+  function buyItem(state, itemId, arg) {
+    var price = resolvePurchase(state, itemId, arg);
+    if (state.gold < price) {
+      throw E.gameError(REASON.INSUFFICIENT_GOLD, { need: price, have: state.gold });
+    }
+    state.gold -= price;
+    var result = { itemId: itemId, price: price, clearedZombies: 0 };
+    switch (itemId) {
+      case 'SUPER_POTION':
+        U.applyPotion(state.species, arg);
+        break;
+      case 'GOLD_GAINER':
+        state.ownedItems.GOLD_GAINER += 1;
+        break;
+      case 'GOLD_GAINER_PLUS':
+        state.ownedItems.GOLD_GAINER_PLUS += 1;
+        break;
+      case 'CART':
+        result.clearedZombies = clearColumn(state, arg.col);
+        break;
+      case 'CART_X8':
+        if (state.ownedItems.FREE_CART_X8 > 0) state.ownedItems.FREE_CART_X8 -= 1;
+        result.clearedZombies = clearAllZombies(state);
+        break;
+      case 'VAMPIRE_BOOK':
+        state.ownedItems.VAMPIRE_BOOK += 1;
+        break;
+      default:
+        throw new Error('unhandled item: ' + itemId);
+    }
+    return result;
+  }
+
+  function clearColumn(state, col) {
+    var n = 0;
+    B.listPieces(state.board).forEach(function (p) {
+      if (p.col === col && p.owner === OWNER.ZOMBIE) {
+        B.setCell(state.board, p.row, p.col, null);
+        vampireGain(state, p.kind);
+        state.stats.kills += 1;
+        n += 1;
+      }
+    });
+    return n;
+  }
+
+  function clearAllZombies(state) {
+    var n = 0;
+    B.listPieces(state.board).forEach(function (p) {
+      if (p.owner === OWNER.ZOMBIE) {
+        B.setCell(state.board, p.row, p.col, null);
+        vampireGain(state, p.kind);
+        state.stats.kills += 1;
+        n += 1;
+      }
+    });
+    return n;
+  }
+
+  // 每波结束金币人产出
+  function collectWaveIncome(state) {
+    var gain =
+      state.ownedItems.GOLD_GAINER * D.ECONOMY.GOLD_GAINER_INCOME +
+      state.ownedItems.GOLD_GAINER_PLUS * D.ECONOMY.GOLD_GAINER_PLUS_INCOME;
+    state.gold += gain;
+    return gain;
+  }
+
+  // 吸血书：击杀按对应植物购入价 × 转化率给金币（仅无尽）
+  function vampireGain(state, zombieKind) {
+    if (state.mode !== MODE.ENDLESS) return 0;
+    var level = state.ownedItems.VAMPIRE_BOOK;
+    if (level === 0) return 0;
+    var rate = level * D.ECONOMY.VAMPIRE_RATE_PER_LEVEL;
+    var eq = plantEquivalentCost(zombieKind);
+    var gain = Math.floor(eq * rate);
+    state.gold += gain;
+    return gain;
+  }
+
+  function plantEquivalentCost(zombieKind) {
+    switch (zombieKind) {
+      case KIND.ZOMBIE_PAWN:
+      case KIND.ZOMBIE_PAWN2: return D.PLANTS[KIND.PAWN].cost;
+      case KIND.ZOMBIE_KNIGHT: return D.PLANTS[KIND.KNIGHT].cost;
+      case KIND.ZOMBIE_BISHOP: return D.PLANTS[KIND.BISHOP].cost;
+      case KIND.ZOMBIE_ROOK: return D.PLANTS[KIND.ROOK].cost;
+      case KIND.ZOMBIE_QUEEN: return D.PLANTS[KIND.QUEEN].cost;
+      default: return 0;
+    }
+  }
+
+  var API = {
+    PLANT_KINDS: PLANT_KINDS,
+    canPlantAtRow: canPlantAtRow,
+    buyAndPlacePlant: buyAndPlacePlant,
+    sellPlant: sellPlant,
+    relocatePlant: relocatePlant,
+    goldGainerCount: goldGainerCount,
+    cartX8Price: cartX8Price,
+    vampireBookPrice: vampireBookPrice,
+    resolvePurchase: resolvePurchase,
+    buyItem: buyItem,
+    collectWaveIncome: collectWaveIncome,
+    vampireGain: vampireGain
+  };
+
+  global.PVZ = global.PVZ || {};
+  global.PVZ.shop = API;
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+}(typeof window !== 'undefined' ? window : globalThis));

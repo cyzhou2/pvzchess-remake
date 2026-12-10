@@ -1,0 +1,176 @@
+// ai.js — 僵尸 AI：智商两态（上线/离线）+ 行动顺序 + 能攻则攻否则移动否则不动
+(function (global) {
+  'use strict';
+
+  var IS_NODE = (typeof module !== 'undefined' && module.exports);
+  var D = IS_NODE ? require('./data.js') : global.PVZ.D;
+  var B = IS_NODE ? require('./board.js') : global.PVZ.board;
+  var R = IS_NODE ? require('./rules.js') : global.PVZ.rules;
+  var C = IS_NODE ? require('./combat.js') : global.PVZ.combat;
+
+  var KIND = D.KIND;
+  var OWNER = D.OWNER;
+
+  // 威望排序 = 行动顺序：兵 → 二级兵 → 马 → 象 → 车 → 后 → 王
+  var PRESTIGE_ORDER = [
+    KIND.ZOMBIE_PAWN, KIND.ZOMBIE_PAWN2, KIND.ZOMBIE_KNIGHT,
+    KIND.ZOMBIE_BISHOP, KIND.ZOMBIE_ROOK, KIND.ZOMBIE_QUEEN, KIND.ZOMBIE_KING
+  ];
+
+  function prestigeIndex(kind) {
+    return PRESTIGE_ORDER.indexOf(kind);
+  }
+
+  // 上线概率（0-100）= 基础智商 + 所有存活更高威望僵尸的威望智商之和，封顶 100
+  function onlineProbability(zombie, board) {
+    var cfg = D.ZOMBIES[zombie.kind];
+    var p = cfg.iqBase;
+    var selfIdx = prestigeIndex(zombie.kind);
+    B.listPieces(board).forEach(function (other) {
+      if (other.owner !== OWNER.ZOMBIE) return;
+      if (other.id === zombie.id) return;
+      if (prestigeIndex(other.kind) > selfIdx) p += D.ZOMBIES[other.kind].iqPrestige;
+    });
+    return Math.min(100, p);
+  }
+
+  function isOnline(zombie, board, rand) {
+    return rand() * 100 < onlineProbability(zombie, board);
+  }
+
+  // 选攻击目标：优先血量最低（白方王视为最低）
+  function pickAttackTarget(board, targets) {
+    var best = targets[0];
+    var bestHp = Infinity;
+    targets.forEach(function (t) {
+      var cell = B.getCell(board, t.row, t.col);
+      if (!cell) return;
+      var hp = cell.kind === KIND.KING ? -1 : cell.hp;
+      if (hp < bestHp) { bestHp = hp; best = t; }
+    });
+    return best;
+  }
+
+  function manhattan(a, b) {
+    return Math.abs(a.row - b.row) + Math.abs(a.col - b.col);
+  }
+
+  // 趋利避害：选靠近白方王的移动
+  function pickOnlineMove(moves, board) {
+    var king = R.findKing(board);
+    if (!king) return moves[0];
+    var best = moves[0];
+    var bestDist = Infinity;
+    moves.forEach(function (m) {
+      var d = manhattan(m, king);
+      if (d < bestDist) { bestDist = d; best = m; }
+    });
+    return best;
+  }
+
+  function pickRandom(arr, rand) {
+    return arr[Math.floor(rand() * arr.length)];
+  }
+
+  function moveZombie(board, zombie, dest) {
+    B.setCell(board, zombie.row, zombie.col, null);
+    zombie.row = dest.row;
+    zombie.col = dest.col;
+    B.setCell(board, dest.row, dest.col, zombie);
+  }
+
+  // 单只僵尸行动；返回 ZombieAction（entity 层事件形状，供回放/摘要）
+  function actZombie(state, zombie, online, rand) {
+    var board = state.board;
+    if (zombie.kind === KIND.ZOMBIE_KING) {
+      return actZombieKing(state, zombie, online, rand);
+    }
+    var attacks = R.zombieAttacks(zombie, board);
+    if (attacks.length > 0) {
+      var target = pickAttackTarget(board, attacks);
+      var victim = B.getCell(board, target.row, target.col);
+      if (!victim) return { action: 'idle' };
+      var targetKind = victim.kind;
+      var res = C.zombieAttack(board, zombie, target);
+      return {
+        action: 'attack',
+        from: { row: zombie.row, col: zombie.col },
+        target: target,
+        targetKind: targetKind,
+        damage: res.damage,
+        killed: B.snapshotPiece(res.killed),
+        hpAfter: res.killed ? 0 : victim.hp
+      };
+    }
+    var moves = R.zombieMoves(zombie, board);
+    if (moves.length === 0) return { action: 'idle' };
+    var dest = online ? pickOnlineMove(moves, board) : pickRandom(moves, rand);
+    var from = { row: zombie.row, col: zombie.col };
+    moveZombie(board, zombie, dest);
+    return { action: 'move', from: from, to: dest };
+  }
+
+  // 尸王：每回合 3 步，每步触发 3×3 强杀
+  function actZombieKing(state, king, online, rand) {
+    var events = [];
+    for (var i = 0; i < 3; i += 1) {
+      var moves = R.zombieMoves(king, state.board);
+      if (moves.length === 0) break;
+      var dest = online ? pickOnlineMove(moves, state.board) : pickRandom(moves, rand);
+      var from = { row: king.row, col: king.col };
+      moveZombie(state.board, king, dest);
+      var slain = C.kingSlay(state.board, king);
+      events.push({
+        step: i + 1,
+        from: from,
+        to: dest,
+        slain: slain.map(B.snapshotPiece)
+      });
+    }
+    return { action: 'king_move', events: events };
+  }
+
+  // NPC 全动：按行动顺序遍历所有存活僵尸
+  function runZombieTurn(state, rand) {
+    var board = state.board;
+    var events = [];
+    PRESTIGE_ORDER.forEach(function (kind) {
+      var cohort = B.listPieces(board).filter(function (p) {
+        return p.owner === OWNER.ZOMBIE && p.kind === kind;
+      });
+      cohort.forEach(function (z) {
+        var cell = B.getCell(board, z.row, z.col);
+        if (!cell || cell.id !== z.id) return; // 已被击退离盘
+        var online = isOnline(z, board, rand);
+        var evt = actZombie(state, z, online, rand);
+        events.push({
+          kind: z.kind,
+          id: z.id,
+          online: online,
+          action: evt.action,
+          from: evt.from,
+          to: evt.to,
+          target: evt.target,
+          targetKind: evt.targetKind,
+          damage: evt.damage,
+          killed: evt.killed,
+          hpAfter: evt.hpAfter,
+          events: evt.events
+        });
+      });
+    });
+    return events;
+  }
+
+  var API = {
+    PRESTIGE_ORDER: PRESTIGE_ORDER,
+    onlineProbability: onlineProbability,
+    isOnline: isOnline,
+    actZombie: actZombie,
+    runZombieTurn: runZombieTurn
+  };
+
+  global.PVZ = global.PVZ || {};
+  global.PVZ.ai = API;
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+}(typeof window !== 'undefined' ? window : globalThis));

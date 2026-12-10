@@ -1,0 +1,220 @@
+// storage.js — 按章节划分的存档槽（每章固定 3 个）+ 元进度
+(function (global) {
+  'use strict';
+
+  var IS_NODE = (typeof module !== 'undefined' && module.exports);
+  var D = IS_NODE ? require('./data.js') : global.PVZ.D;
+  var B = IS_NODE ? require('./board.js') : global.PVZ.board;
+  var ST = IS_NODE ? require('./state.js') : global.PVZ.state;
+
+  var PREFIX = 'pvzchess-remake:';
+  var SAVE_VERSION = 3;
+  var SLOTS_PER_CHAPTER = 3;
+
+  function chapterSlotKey(chapter, slot) { return PREFIX + 'ch' + chapter + ':slot:' + slot; }
+  var META_KEY = PREFIX + 'meta';
+
+  function getStore() {
+    if (typeof window === 'undefined') return null;
+    try { return window.localStorage; } catch (e) { return null; }
+  }
+
+  // —— 元进度 ——
+  function defaultMeta() {
+    return {
+      bestDay: 1,
+      chaptersCleared: {},
+      bestScore: 0,
+      tutorialDone: false,
+      muted: false
+    };
+  }
+
+  function loadMeta(store) {
+    store = store || getStore();
+    var meta = defaultMeta();
+    if (!store) return meta;
+    try {
+      var raw = store.getItem(META_KEY);
+      if (!raw) return meta;
+      var data = JSON.parse(raw);
+      if (typeof data.bestDay === 'number') meta.bestDay = data.bestDay;
+      if (data.chaptersCleared && typeof data.chaptersCleared === 'object') meta.chaptersCleared = data.chaptersCleared;
+      if (typeof data.bestScore === 'number') meta.bestScore = data.bestScore;
+      if (data.tutorialDone) meta.tutorialDone = true;
+      if (data.muted) meta.muted = true;
+      return meta;
+    } catch (e) {
+      return meta;
+    }
+  }
+
+  function saveMeta(meta, store) {
+    store = store || getStore();
+    if (!store) return;
+    try { store.setItem(META_KEY, JSON.stringify(meta)); } catch (e) { /* 存储满时静默 */ }
+  }
+
+  function isChapterUnlocked(meta, chapterId) {
+    if (chapterId <= 1) return true;
+    return !!(meta.chaptersCleared && meta.chaptersCleared[chapterId - 1]);
+  }
+
+  // —— 存档数据 ——
+  function toSaveData(state, opts) {
+    opts = opts || {};
+    var pieces = B.listPieces(state.board).map(B.snapshotPiece);
+    return {
+      version: SAVE_VERSION,
+      ts: new Date().toISOString(),
+      mode: state.mode,
+      chapter: state.chapter || 1,
+      level: state.level,
+      gold: state.gold,
+      speciesLevel: Object.assign({}, state.species.level),
+      speciesEnergy: Object.assign({}, state.species.energy),
+      ownedItems: Object.assign({}, state.ownedItems),
+      stats: { kills: state.stats.kills },
+      pieces: pieces,
+      wave: state.wave,
+      phase: state.phase,
+      preChoice: state.preChoice,
+      firstStrikeActive: state.firstStrikeActive,
+      playerActed: state.playerActed,
+      result: state.result,
+      debugUsed: !!opts.debugUsed
+    };
+  }
+
+  function parse(raw) {
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch (e) { return null; }
+  }
+
+  function saveGameToSlot(chapter, slot, state, opts, store) {
+    store = store || getStore();
+    if (!store) return false;
+    if (!Number.isInteger(chapter) || chapter < 1) return false;
+    if (!Number.isInteger(slot) || slot < 1 || slot > SLOTS_PER_CHAPTER) return false;
+    try {
+      store.setItem(chapterSlotKey(chapter, slot), JSON.stringify(toSaveData(state, opts)));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function loadChapterSlot(chapter, slot, store) {
+    store = store || getStore();
+    if (!store) return null;
+    return parse(store.getItem(chapterSlotKey(chapter, slot)));
+  }
+
+  function deleteChapterSlot(chapter, slot, store) {
+    store = store || getStore();
+    if (!store) return;
+    store.removeItem(chapterSlotKey(chapter, slot));
+  }
+
+  function listChapterSlots(chapter, store) {
+    store = store || getStore();
+    var out = [];
+    for (var slot = 1; slot <= SLOTS_PER_CHAPTER; slot += 1) {
+      var data = store ? parse(store.getItem(chapterSlotKey(chapter, slot))) : null;
+      out.push(data ? {
+        slot: slot,
+        empty: false,
+        level: data.level,
+        gold: data.gold,
+        ts: data.ts,
+        result: data.result || null,
+        debugUsed: !!data.debugUsed
+      } : { slot: slot, empty: true });
+    }
+    return out;
+  }
+
+  function countChapterSaves(chapter, store) {
+    return listChapterSlots(chapter, store).filter(function (s) { return !s.empty; }).length;
+  }
+
+  // 把存档写回 state（就地 mutate）
+  function applySaveData(state, data) {
+    var meta = {
+      mode: data.mode || 'CLASSIC',
+      chapter: data.chapter || 1,
+      level: Math.max(1, Math.min(D.TOTAL_LEVELS, data.level || 1)),
+      gold: typeof data.gold === 'number' ? data.gold : D.INITIAL_GOLD
+    };
+    state.mode = meta.mode;
+    state.chapter = meta.chapter;
+    state.level = meta.level;
+    state.wave = data.wave || meta.level;
+    state.gold = meta.gold;
+    var fresh = ST.createOwnedItems();
+    Object.keys(fresh).forEach(function (k) {
+      var src = data.ownedItems || {};
+      state.ownedItems[k] = typeof src[k] === 'number' ? src[k] : fresh[k];
+    });
+    Object.keys(state.species.level).forEach(function (k) {
+      var lv = data.speciesLevel && data.speciesLevel[k];
+      var en = data.speciesEnergy && data.speciesEnergy[k];
+      state.species.level[k] = (typeof lv === 'number' && lv >= 1) ? lv : 1;
+      state.species.energy[k] = (typeof en === 'number' && en >= 0) ? en : 0;
+    });
+    state.stats.kills = (data.stats && typeof data.stats.kills === 'number') ? data.stats.kills : 0;
+    state.board = B.createBoard();
+    B.resetPieceIdCounter();
+    var valid = {};
+    Object.keys(D.KIND).forEach(function (k) { valid[D.KIND[k]] = true; });
+    (data.pieces || []).forEach(function (sp) {
+      if (!sp || !valid[sp.kind]) return;
+      if (typeof sp.row !== 'number' || typeof sp.col !== 'number') return;
+      if (!B.isInBounds(sp.row, sp.col)) return;
+      var p = B.createPiece({ kind: sp.kind, row: sp.row, col: sp.col });
+      if (typeof sp.hp === 'number') p.hp = sp.hp;
+      if (typeof sp.maxHp === 'number') p.maxHp = sp.maxHp;
+      B.setCell(state.board, sp.row, sp.col, p);
+    });
+    state.phase = data.phase || D.PHASE.PLACEMENT;
+    state.preChoice = data.preChoice || null;
+    state.firstStrikeActive = !!data.firstStrikeActive;
+    state.playerActed = !!data.playerActed;
+    state.result = data.result || null;
+    state.log = [];
+    return data;
+  }
+
+  function clearAllProgress(store) {
+    store = store || getStore();
+    if (!store) return;
+    try {
+      var stale = [];
+      for (var i = 0; i < store.length; i += 1) {
+        var k = store.key(i);
+        if (k && k.indexOf(PREFIX) === 0) stale.push(k);
+      }
+      stale.forEach(function (key) { store.removeItem(key); });
+    } catch (e) { /* ignore */ }
+  }
+
+  var API = {
+    PREFIX: PREFIX,
+    SLOTS_PER_CHAPTER: SLOTS_PER_CHAPTER,
+    getStore: getStore,
+    defaultMeta: defaultMeta,
+    loadMeta: loadMeta,
+    saveMeta: saveMeta,
+    isChapterUnlocked: isChapterUnlocked,
+    toSaveData: toSaveData,
+    saveGameToSlot: saveGameToSlot,
+    loadChapterSlot: loadChapterSlot,
+    deleteChapterSlot: deleteChapterSlot,
+    listChapterSlots: listChapterSlots,
+    countChapterSaves: countChapterSaves,
+    applySaveData: applySaveData,
+    clearAllProgress: clearAllProgress
+  };
+
+  global.PVZ = global.PVZ || {};
+  global.PVZ.storage = API;
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+}(typeof window !== 'undefined' ? window : globalThis));
