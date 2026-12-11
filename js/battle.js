@@ -270,7 +270,8 @@
     function maybeSaveOnExit() {
       if (!state || !ui) return;
       if (!R.findKing(state.board)) return;
-      if (state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN) {
+      // 只在布阵期落盘：波中残局可能是必败态，写入会覆盖可用的开波存档
+      if (state.phase === PHASE.PLACEMENT) {
         saveToBoundSlot();
       }
     }
@@ -750,7 +751,7 @@
     function buildSystemCard() {
       var card = section('系统');
       if (runSlot) {
-        card.appendChild(UI.el('p', 'panel-sub', '自动存档：第 ' + runSlot.chapter + ' 章 · 槽位 ' + runSlot.slot + '（每波推进 / 返回章节时写入）'));
+        card.appendChild(UI.el('p', 'panel-sub', '自动存档：第 ' + runSlot.chapter + ' 章 · 槽位 ' + runSlot.slot + '（每波开始时写入）'));
       }
       var row = UI.el('div', 'btn-row');
       var helpBtn = UI.el('button', 'btn small ghost', '玩法说明');
@@ -1211,7 +1212,8 @@
         }
         setMessage('僵尸行动结束，回到你的回合。', 'info');
         refreshAll();
-        autoSaveIfPossible();
+        // 不在波中每个回合覆盖存档：若残局已必败，重载后会困死在同一个回合。
+        // 存档点保留在每波开始（三选一/开局）与章节返回时。
       });
     }
 
@@ -1370,6 +1372,64 @@
       refreshAll();
     }
 
+    // 调整布局：点植物 → 点白方 1-4 行空位，免费且不限次数；兵仍限第 2 行
+    function layoutClick(sq, cell) {
+      if (!ui.layoutPick) {
+        if (cell && cell.owner === D.OWNER.PLANT) {
+          ui.layoutPick = { row: sq.row, col: sq.col };
+          sfx('click');
+          setMessage('已选中【' + UI.kindLabel(cell.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，点击白方 1-4 行空位移动。', 'info');
+          refreshAll();
+          return;
+        }
+        setMessage('调整布局：先点击一个己方植物。', 'info');
+        return;
+      }
+      var from = ui.layoutPick;
+      var piece = B.getCell(state.board, from.row, from.col);
+      if (!piece || piece.owner !== D.OWNER.PLANT) {
+        ui.layoutPick = null;
+        refreshAll();
+        return;
+      }
+      if (cell && cell.owner === D.OWNER.PLANT) {
+        if (sq.row === from.row && sq.col === from.col) {
+          ui.layoutPick = null;
+          setMessage('已取消选择。', 'info');
+          refreshAll();
+          return;
+        }
+        ui.layoutPick = { row: sq.row, col: sq.col };
+        sfx('click');
+        setMessage('已改选【' + UI.kindLabel(cell.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '。', 'info');
+        refreshAll();
+        return;
+      }
+      if (cell) {
+        sfx('error');
+        setMessage('目标格已被占用，无法移动到该位置。', 'warn');
+        return;
+      }
+      if (sq.row > 4) {
+        sfx('error');
+        setMessage('布局调整只能移动到白方 1-4 行。', 'warn');
+        return;
+      }
+      if (piece.kind === KIND.PAWN && sq.row !== 2) {
+        sfx('error');
+        setMessage('兵只能留在第 2 行。', 'warn');
+        return;
+      }
+      B.setCell(state.board, from.row, from.col, null);
+      piece.row = sq.row;
+      piece.col = sq.col;
+      B.setCell(state.board, sq.row, sq.col, piece);
+      ui.layoutPick = null;
+      sfx('step');
+      setMessage('已将【' + UI.kindLabel(piece.kind) + '】移动到 ' + B.toAlgebraic(sq.row, sq.col) + '。', 'success');
+      refreshAll();
+    }
+
     function tryPlacePlant(sq) {
       var kind = ui.pendingKind;
       try {
@@ -1497,7 +1557,7 @@
       if (!state) { exitToChapters(); return; }
       UI.confirmModal({
         title: '返回章节',
-        text: '返回章节选择？战前布局与你的回合会自动保存到当前存档槽，之后可在章节界面继续。',
+        text: '返回章节选择？布阵阶段的进度会自动保存到当前存档槽，之后可在章节界面继续。',
         okText: '返回章节',
         cancelText: '继续游戏',
         onOk: exitToChapters
