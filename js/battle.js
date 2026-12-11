@@ -120,6 +120,7 @@
         dragShovel: false,
         dragKind: null,
         dragPlant: null,
+        dragAttack: null,
         dragBean: false,
         dragItem: null,
         cartX8Armed: false,
@@ -180,6 +181,12 @@
           (dp.kind !== KIND.PAWN || hover.row === D.PAWN_PLANT_ROW);
         return { row: hover.row, col: hover.col, kind: dp.kind, valid: okCell };
       }
+      if (ui.dragAttack) {
+        var okDrop = inList(ui.attackTargets, hover) ||
+          (ui.dragAttack.mode === 'action' && inList(ui.moveHints, hover));
+        if (!okDrop) return null;
+        return { row: hover.row, col: hover.col, kind: ui.dragAttack.kind, valid: true };
+      }
       if (ui.mode === 'PROMOTION_PICK' && ui.promotionKind) {
         return { row: hover.row, col: hover.col, kind: ui.promotionKind, valid: inList(ui.promotionHints, hover) };
       }
@@ -210,6 +217,7 @@
         var dpg = B.getCell(state.board, ui.dragPlant.from.row, ui.dragPlant.from.col);
         if (dpg) return D.GLYPH[dpg.kind];
       }
+      if (ui.dragAttack) return D.GLYPH[ui.dragAttack.kind];
       if (ui.dragShovel) return GHOST_GLYPH.SHOVEL;
       if (GHOST_GLYPH[ui.mode]) return GHOST_GLYPH[ui.mode];
       if (ui.selected && ui.moveHints.length && ui.pointer) {
@@ -875,9 +883,16 @@
       if (!sq) return;
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无捕获 */ }
       var piece = B.getCell(state.board, sq.row, sq.col);
-      var couldDrag = state.phase === PHASE.PLACEMENT && state.preChoice === PRE.LAYOUT &&
-        !!piece && piece.owner === D.OWNER.PLANT;
-      canvasPress = { sq: sq, x0: e.clientX, y0: e.clientY, moved: false, couldDrag: couldDrag };
+      var plantPiece = !!piece && piece.owner === D.OWNER.PLANT;
+      var fighter = plantPiece && piece.kind !== KIND.KING;
+      var layoutDrag = state.phase === PHASE.PLACEMENT && state.preChoice === PRE.LAYOUT && plantPiece;
+      var strikeDrag = state.phase === PHASE.PLACEMENT && state.preChoice === null && fighter && ui.mode === 'IDLE';
+      var actionDrag = state.phase === PHASE.PLAYER_TURN && fighter && !state.playerActed && ui.mode === 'IDLE';
+      canvasPress = {
+        sq: sq, x0: e.clientX, y0: e.clientY, moved: false,
+        couldDrag: layoutDrag || strikeDrag || actionDrag,
+        dragMode: layoutDrag ? 'layout' : (strikeDrag ? 'strike' : (actionDrag ? 'action' : null))
+      };
     });
 
     canvas.addEventListener('pointermove', function (e) {
@@ -890,15 +905,23 @@
         var dx = e.clientX - canvasPress.x0;
         var dy = e.clientY - canvasPress.y0;
         if (dx * dx + dy * dy > 100) canvasPress.moved = true;
-        if (canvasPress.moved && canvasPress.couldDrag && !ui.dragPlant) {
+        if (canvasPress.moved && canvasPress.couldDrag && !ui.dragPlant && !ui.dragAttack) {
           var p0 = B.getCell(state.board, canvasPress.sq.row, canvasPress.sq.col);
           if (p0 && p0.owner === D.OWNER.PLANT) {
-            ui.dragPlant = { from: { row: p0.row, col: p0.col } };
-            ui.layoutPick = null;
-            sfx('click');
-            setMessage('拖动【' + UI.kindLabel(p0.kind) + '】到白方 1-4 行空位放开' +
-              (p0.kind === KIND.PAWN ? '（兵限第 2 行）' : '') + '。', 'info');
-            refreshAll();
+            if (canvasPress.dragMode === 'layout') {
+              ui.dragPlant = { from: { row: p0.row, col: p0.col } };
+              ui.layoutPick = null;
+              sfx('click');
+              setMessage('拖动【' + UI.kindLabel(p0.kind) + '】到白方 1-4 行空位放开' +
+                (p0.kind === KIND.PAWN ? '（兵限第 2 行）' : '') + '。', 'info');
+              refreshAll();
+            } else if (canvasPress.dragMode) {
+              ui.dragAttack = { from: { row: p0.row, col: p0.col }, kind: p0.kind, mode: canvasPress.dragMode };
+              selectPlant(p0);
+              setMessage(canvasPress.dragMode === 'strike'
+                ? '拖到红格僵尸上松开 = 先下手为强并开火；松开在其他位置取消。'
+                : '拖到红格攻击、蓝点移动，松开即释放。', 'info');
+            }
           }
         }
       }
@@ -927,6 +950,53 @@
         }
         return;
       }
+      if (ui.dragAttack) {
+        var dFrom = ui.dragAttack.from;
+        var dMode = ui.dragAttack.mode;
+        ui.dragAttack = null;
+        updateCursorGhost();
+        if (ui.locked || ui.transitioning || UI.isModalOpen() || replay.isActive()) return;
+        var attacker = B.getCell(state.board, dFrom.row, dFrom.col);
+        if (!attacker || attacker.owner !== D.OWNER.PLANT) { clearSelection(); refreshAll(); return; }
+        var drop = cellAtClientPoint(e.clientX, e.clientY);
+        if (drop && inList(ui.attackTargets, drop)) {
+          if (dMode === 'strike' && state.phase === PHASE.PLACEMENT) {
+            try {
+              PROG.applyPreChoice(state, PRE.FIRST_STRIKE);
+              PROG.startWave(state);
+            } catch (err) {
+              sfx('error');
+              setMessage(UI.reasonText(err), 'error');
+              clearSelection();
+              refreshAll();
+              return;
+            }
+            sfx('turn');
+            autoSaveIfPossible();
+          }
+          var dLv = state.species.level[attacker.kind];
+          var dMaxT = D.TARGET_COUNTS[attacker.kind][dLv - 1];
+          var dSliding = attacker.kind === KIND.BISHOP || attacker.kind === KIND.ROOK || attacker.kind === KIND.QUEEN;
+          var dPicked = (dSliding && dMaxT > 1)
+            ? R.targetsAlongRay(attacker, ui.attackTargets, drop, dMaxT)
+            : [{ row: drop.row, col: drop.col }];
+          fireAttack(attacker, dPicked);
+          return;
+        }
+        if (dMode === 'action' && drop && inList(ui.moveHints, drop)) {
+          moveSelectedTo(drop);
+          return;
+        }
+        if (dMode === 'strike' || (drop && drop.row === dFrom.row && drop.col === dFrom.col)) {
+          clearSelection();
+          setMessage('已取消拖动。', 'info');
+          refreshAll();
+          return;
+        }
+        setMessage('未释放到合法目标：红格攻击' + (ui.moveHints.length ? '、蓝点移动' : '') + '。', 'warn');
+        refreshAll();
+        return;
+      }
       updateCursorGhost();
       if (!press.moved) handleTap(press.sq);
     });
@@ -936,6 +1006,14 @@
       if (!ui) return;
       if (ui.dragPlant) {
         ui.dragPlant = null;
+        setMessage('已取消拖动。', 'info');
+        updateCursorGhost();
+        refreshAll();
+      }
+      if (ui.dragAttack) {
+        var dModeCancel = ui.dragAttack.mode;
+        ui.dragAttack = null;
+        if (dModeCancel === 'strike') clearSelection();
         setMessage('已取消拖动。', 'info');
         updateCursorGhost();
         refreshAll();
@@ -1158,7 +1236,7 @@
       var bits = ['【' + UI.kindLabel(piece.kind) + '】Lv' + level];
       if (ui.attackTargets.length) bits.push('红格攻击');
       if (ui.moveHints.length) bits.push('蓝点移动');
-      setMessage(bits.join(' · ') + '（右键或再点自身取消）', 'info');
+      setMessage(bits.join(' · ') + '（可拖到目标松开释放；右键或再点自身取消）', 'info');
       refreshAll();
     }
 
@@ -1764,6 +1842,7 @@
       ui.dragShovel = false;
       ui.dragKind = null;
       ui.dragPlant = null;
+      ui.dragAttack = null;
       ui.dragBean = false;
       ui.dragItem = null;
       ui.cartX8Armed = false;
@@ -1807,7 +1886,7 @@
         glyph: '♞',
         title: '攻击僵尸',
         lines: [
-          '你的回合：点带金环的植物，再点红格里的僵尸开火；象/车/后可一次选多个目标。',
+          '你的回合：点带金环的植物，再点红格里的僵尸开火；也可以直接把植物拖到红格（攻击）或蓝点（移动）上松开。象/车/后可一次选多个目标。',
           '能被打到的僵尸脚下有橙色圈印；双击僵尸 = 自动用攻击力最高的植物攻击它。',
           '每回合只有 1 株植物能行动；不想动就点「跳过行动」。'
         ]
@@ -1827,7 +1906,7 @@
         lines: [
           '点兵种卡出现「＋能量」确认，再点一次买 1 能量（可连续点）；能量集满自动升级，攻/血提升。',
           '开局能量豆：拖到兵种卡 = 该兵种 +1 能量；拖到棋盘 = 调整站位（拖动植物换位）。',
-          '不用能量豆、直接点植物发动攻击 = 先下手为强，本波由你先行动。'
+          '不用能量豆、直接点植物或把植物拖到僵尸上松开 = 先下手为强，本波由你先行动。'
         ]
       },
       {
