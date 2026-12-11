@@ -723,13 +723,18 @@
         btn.addEventListener('click', function () { buyItemClick(itemId); });
         itemGrid.appendChild(btn);
       }
-      addItem('SUPER_POTION', '超能药水', D.ITEMS.SUPER_POTION.cost + ' 金 · 选兵种满级', { glyph: '✚' });
+      addItem('SUPER_POTION', '超能药水', D.ITEMS.SUPER_POTION.cost + ' 金 · 选兵种满级',
+        { glyph: '✚', disabled: state.gold < D.ITEMS.SUPER_POTION.cost });
       var gainerOwned = SH.goldGainerCount(state) >= D.ECONOMY.GOLD_GAINER_TOTAL_MAX;
-      addItem('GOLD_GAINER', '金币人', gainerOwned ? '已持有' : D.ITEMS.GOLD_GAINER.cost + ' 金 · 每波 +50', { glyph: '◉', disabled: gainerOwned });
-      addItem('GOLD_GAINER_PLUS', '金币人 PLUS', gainerOwned ? '已持有' : D.ITEMS.GOLD_GAINER_PLUS.cost + ' 金 · 每波 +100', { glyph: '◉', disabled: gainerOwned });
-      addItem('CART', '小推车', D.ITEMS.CART.cost + ' 金 · 清一列', { glyph: '☄' });
+      addItem('GOLD_GAINER', '金币人', gainerOwned ? '已持有' : D.ITEMS.GOLD_GAINER.cost + ' 金 · 每波 +50',
+        { glyph: '◉', disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER.cost });
+      addItem('GOLD_GAINER_PLUS', '金币人 PLUS', gainerOwned ? '已持有' : D.ITEMS.GOLD_GAINER_PLUS.cost + ' 金 · 每波 +100',
+        { glyph: '◉', disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER_PLUS.cost });
+      addItem('CART', '小推车', D.ITEMS.CART.cost + ' 金 · 清一列',
+        { glyph: '☄', disabled: state.gold < D.ITEMS.CART.cost });
       var x8Price = SH.cartX8Price(state);
-      addItem('CART_X8', '小推车 ×8', x8Price === 0 ? '首次免费 · 清全场' : x8Price + ' 金 · 清全场', { glyph: '☄☄' });
+      addItem('CART_X8', '小推车 ×8', x8Price === 0 ? '首次免费 · 清全场' : x8Price + ' 金 · 清全场',
+        { glyph: '☄☄', disabled: state.gold < x8Price });
 
       var shovelBtn = UI.el('button', 'shop-item item shovel' + (ui.mode === 'SHOVEL' ? ' active' : ''));
       shovelBtn.type = 'button';
