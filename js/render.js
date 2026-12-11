@@ -44,6 +44,7 @@
     cart: 'rgba(220,60,40,0.18)',
     selected: '#ffd94d',
     actionable: 'rgba(255,214,64,',
+    attackRing: 'rgba(255,138,40,0.95)',
     hover: 'rgba(255,255,255,0.85)',
     beamPlant: '#ffe558',
     beamZombie: '#b04cff'
@@ -486,6 +487,25 @@
       ctx.restore();
     }
 
+    // 可攻击僵尸：脚下橙色印记（玩家回合辅助）
+    function drawZombieMarks(p, now) {
+      if (!p.attackableZombies || !p.attackableZombies.length) return;
+      var cs = cellSize();
+      var pulse = 0.55 + 0.35 * Math.sin(now / 250);
+      ctx.globalAlpha = pulse;
+      ctx.strokeStyle = COLORS.attackRing;
+      ctx.lineWidth = Math.max(2.5, cs * 0.06);
+      ctx.setLineDash([cs * 0.16, cs * 0.11]);
+      p.attackableZombies.forEach(function (sq) {
+        var c = center(sq.row, sq.col);
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y + cs * 0.26, cs * 0.4, cs * 0.17, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+
     function draw(p, now) {
       if (!size) resize();
       ctx.clearRect(0, 0, size, size);
@@ -496,6 +516,7 @@
       }
       drawBoardBase(now);
       drawHints(p, now);
+      drawZombieMarks(p, now);
       // 棋子（按行排序绘制，视觉遮挡自然）
       for (var row = 1; row <= 8; row += 1) {
         for (var col = 1; col <= 8; col += 1) {

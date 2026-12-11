@@ -46,6 +46,8 @@
     var hudEl = document.getElementById('battle-hud');
     var speciesBar = document.getElementById('species-bar');
     var panelEl = document.getElementById('battle-panel');
+    var beanSlot = document.getElementById('bean-slot');
+    var itemBar = document.getElementById('item-bar');
     var messageEl = document.getElementById('battle-message');
     var btnSound = document.getElementById('btn-battle-sound');
     var btnHelp = document.getElementById('btn-battle-help');
@@ -65,6 +67,10 @@
     var lastPointer = { x: 0, y: 0 };
     var shovelProbe = null;
     var lastShovelDragAt = 0;
+    var canvasPress = null;
+    var tilePress = null;
+    var beanPress = null;
+    var lastTapInfo = null;
 
     function sfx(name) { if (audio) audio.play(name); }
 
@@ -97,7 +103,7 @@
     // —— UI 状态 ——
     function freshUi() {
       return {
-        mode: 'IDLE', // IDLE | PLACE_PLANT | SHOVEL | CART | POTION_KIND | UPGRADE_KIND | PROMOTION_PICK
+        mode: 'IDLE', // IDLE | PLACE_PLANT | SHOVEL | CART | POTION_KIND | PROMOTION_PICK
         pendingKind: null,
         selected: null,
         picked: [],
@@ -111,6 +117,11 @@
         hover: null,
         pointer: null,
         dragShovel: false,
+        dragKind: null,
+        dragPlant: null,
+        dragBean: false,
+        energyConfirmKind: null,
+        attackableZombies: [],
         cartCol: 0,
         locked: false,
         transitioning: false,
@@ -154,6 +165,18 @@
       if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) {
         return { row: hover.row, col: hover.col, kind: ui.pendingKind, valid: inList(ui.placeHints, hover) };
       }
+      if (ui.dragKind) {
+        return { row: hover.row, col: hover.col, kind: ui.dragKind.kind, valid: inList(computePlaceHints(ui.dragKind.kind), hover) };
+      }
+      if (ui.dragPlant) {
+        var dp = B.getCell(state.board, ui.dragPlant.from.row, ui.dragPlant.from.col);
+        if (!dp) return null;
+        if (hover.row === ui.dragPlant.from.row && hover.col === ui.dragPlant.from.col) return null;
+        var okCell = !B.getCell(state.board, hover.row, hover.col) &&
+          hover.row >= D.PLANT_ROW_MIN && hover.row <= D.PLANT_ROW_MAX &&
+          (dp.kind !== KIND.PAWN || hover.row === D.PAWN_PLANT_ROW);
+        return { row: hover.row, col: hover.col, kind: dp.kind, valid: okCell };
+      }
       if (ui.mode === 'PROMOTION_PICK' && ui.promotionKind) {
         return { row: hover.row, col: hover.col, kind: ui.promotionKind, valid: inList(ui.promotionHints, hover) };
       }
@@ -165,7 +188,7 @@
       return null;
     }
 
-    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚', UPGRADE_KIND: '✦' };
+    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚' };
 
     function cursorGhostGlyph() {
       if (!state || !ui) return null;
@@ -173,6 +196,12 @@
       if (UI.isModalOpen() || replay.isActive() || ui.locked || ui.transitioning) return null;
       if (!R.findKing(state.board)) return D.GLYPH[KIND.KING];
       if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) return D.GLYPH[ui.pendingKind];
+      if (ui.dragBean) return '☀';
+      if (ui.dragKind) return D.GLYPH[ui.dragKind.kind];
+      if (ui.dragPlant) {
+        var dpg = B.getCell(state.board, ui.dragPlant.from.row, ui.dragPlant.from.col);
+        if (dpg) return D.GLYPH[dpg.kind];
+      }
       if (ui.dragShovel) return GHOST_GLYPH.SHOVEL;
       if (GHOST_GLYPH[ui.mode]) return GHOST_GLYPH[ui.mode];
       if (ui.selected && ui.moveHints.length && ui.pointer) {
@@ -221,6 +250,7 @@
         cartCol: ui.cartCol,
         hover: ui.hover,
         ghost: computeCellGhost(),
+        attackableZombies: ui.attackableZombies,
         fx: pruneFx(),
         levelOf: function (p) { return state.species.level[p.kind] || 1; }
       };
@@ -283,11 +313,10 @@
       state = ST.createGameState({ chapter: chapter || 1, level: 1 });
       runSlot = { chapter: chapter || 1, slot: slot || 1 };
       resetUi();
-      setMessage('新存档：第 1 天，点击白方 1-4 行空格放置你的王。', 'info');
+      setMessage('新存档：第 1 天，点击白方 1-4 行空格放置你的王（右上角「教程」可查看玩法）。', 'info');
       UI.closeModal();
       saveToBoundSlot();
       refreshAll();
-      showTutorialIfNeeded();
     }
 
     function resume(data, chapter, slot) {
@@ -360,10 +389,35 @@
     function refreshAll() {
       if (!state) return;
       ui.actionables = PROG.listActionablePlants(state);
+      ui.attackableZombies = computeAttackableZombies();
       refreshHud();
       refreshSpecies();
+      refreshBean();
+      refreshItems();
       refreshPanel();
       updateCursorGhost();
+    }
+
+    // 玩家回合：所有「可被任一植物打到」的僵尸（渲染脚下橙圈 / 双击自动攻击用）
+    function computeAttackableZombies() {
+      if (!state || state.phase !== PHASE.PLAYER_TURN || state.playerActed) return [];
+      if (ui.mode === 'PROMOTION_PICK') return [];
+      var seen = {};
+      var out = [];
+      B.listPieces(state.board).forEach(function (p) {
+        if (p.owner !== D.OWNER.PLANT || p.kind === KIND.KING) return;
+        var lvl = state.species.level[p.kind];
+        R.playerAttackTargets(p, state.board, lvl).forEach(function (t) {
+          var key = t.row + ',' + t.col;
+          if (seen[key]) return;
+          var cell = B.getCell(state.board, t.row, t.col);
+          if (cell && cell.owner === D.OWNER.ZOMBIE) {
+            seen[key] = 1;
+            out.push({ row: t.row, col: t.col });
+          }
+        });
+      });
+      return out;
     }
 
     function refreshHud() {
@@ -376,31 +430,46 @@
         return node;
       }
       hudEl.appendChild(chip('金币', state.gold, 'gold'));
-      hudEl.appendChild(chip('天数', state.level + ' / ' + D.TOTAL_LEVELS, 'day'));
-      if (runSlot) hudEl.appendChild(chip('存档', '槽 ' + runSlot.slot + '/' + STORE.SLOTS_PER_CHAPTER, 'save'));
-      hudEl.appendChild(chip('击杀', state.stats.kills, 'kills'));
-      hudEl.appendChild(chip('剩余僵尸', PROG.countZombies(state.board), 'zombies'));
+      hudEl.appendChild(chip('天', state.level + '/' + D.TOTAL_LEVELS));
+      hudEl.appendChild(chip('僵尸', PROG.countZombies(state.board)));
       if (ui.debugOn) hudEl.appendChild(chip('调试', 'ON', 'debug'));
     }
+
+    // —— 兵种卡（2 行 × 3：兵马象车后王） ——
+    var SPECIES_ORDER = [KIND.PAWN, KIND.KNIGHT, KIND.BISHOP, KIND.ROOK, KIND.QUEEN, KIND.KING];
 
     function refreshSpecies() {
       if (!speciesBar) return;
       UI.clear(speciesBar);
-      U.UPGRADABLE.forEach(function (kind) {
+      SPECIES_ORDER.forEach(function (kind) {
+        var tile = UI.el('div', 'species-tile');
+        tile.dataset.kind = kind;
+        if (kind === KIND.KING) {
+          tile.classList.add('king');
+          var khead = UI.el('div', 'st-head');
+          khead.appendChild(UI.el('span', 'st-glyph', D.GLYPH[kind]));
+          khead.appendChild(UI.el('span', 'st-name', D.KIND_LABEL[kind]));
+          tile.appendChild(khead);
+          tile.appendChild(UI.el('div', 'st-stat', R.findKing(state.board) ? '镇守底线 · 不可升级' : '先点棋盘放置王'));
+          speciesBar.appendChild(tile);
+          return;
+        }
         var cfg = D.PLANTS[kind];
         var lv = state.species.level[kind];
         var max = cfg.maxLevel;
-        var tile = UI.el('div', 'species-tile' + (ui.mode === 'POTION_KIND' || ui.mode === 'UPGRADE_KIND' ? ' choosable' : ''));
-        tile.title = '攻击 ' + fmtHp(C.plantAttackAt(kind, lv)) + ' · 血量 ' + fmtHp(plantHpAt(kind, lv));
+        var count = countOnBoard(kind);
+        var full = count >= cfg.maxCount;
+        if (full) tile.classList.add('full');
+        if (ui.mode === 'POTION_KIND') tile.classList.add('choosable');
+        if (ui.mode === 'PLACE_PLANT' && ui.pendingKind === kind) tile.classList.add('armed');
 
-        var glyph = UI.el('span', 'species-glyph', D.GLYPH[kind]);
-        var info = UI.el('div', 'species-info');
-        var line1 = UI.el('div', 'species-line1');
-        line1.appendChild(UI.el('span', 'species-name', D.KIND_LABEL[kind]));
-        line1.appendChild(UI.el('span', 'species-lv', lv >= max ? 'MAX' : 'Lv' + lv));
-        info.appendChild(line1);
-        var statText = '攻 ' + fmtHp(C.plantAttackAt(kind, lv)) + ' / 血 ' + fmtHp(plantHpAt(kind, lv));
-        info.appendChild(UI.el('div', 'species-stats', statText));
+        var head = UI.el('div', 'st-head');
+        head.appendChild(UI.el('span', 'st-glyph', D.GLYPH[kind]));
+        head.appendChild(UI.el('span', 'st-name', D.KIND_LABEL[kind]));
+        head.appendChild(UI.el('span', 'st-lv', lv >= max ? 'MAX' : 'Lv' + lv));
+        tile.appendChild(head);
+        tile.appendChild(UI.el('div', 'st-stat',
+          '攻' + fmtHp(C.plantAttackAt(kind, lv)) + ' 血' + fmtHp(plantHpAt(kind, lv)) + ' · 场' + count + '/' + cfg.maxCount));
 
         if (lv < max) {
           var need = cfg.upgradeEnergy[lv - 1];
@@ -408,57 +477,69 @@
           var fill = UI.el('i');
           fill.style.width = Math.max(0, Math.min(100, Math.round((state.species.energy[kind] / need) * 100))) + '%';
           bar.appendChild(fill);
-          info.appendChild(bar);
-          var btnBuy = UI.el('button', 'btn tiny energy-buy', '能量 ' + state.species.energy[kind] + '/' + need + ' · 买 ' + U.energyPrice(kind, lv));
-          btnBuy.type = 'button';
-          btnBuy.disabled = !shopOpen();
-          btnBuy.addEventListener('click', function (e) {
-            e.stopPropagation();
-            buyEnergyClick(kind);
-          });
-          info.appendChild(btnBuy);
+          tile.appendChild(bar);
+          var confirming = ui.energyConfirmKind === kind;
+          tile.appendChild(UI.el('div', 'st-energy' + (confirming ? ' confirm' : ''),
+            confirming
+              ? '＋能量 ' + U.energyPrice(kind, lv) + '金？点我'
+              : '能量' + state.species.energy[kind] + '/' + need + ' · 买' + U.energyPrice(kind, lv) + '金'));
         } else {
-          info.appendChild(UI.el('div', 'energy-max', '已满级' + (kind === KIND.PAWN || kind === KIND.KNIGHT || kind === KIND.BISHOP || kind === KIND.ROOK ? ' · 可移动' : '')));
+          tile.appendChild(UI.el('div', 'st-energy max', '满级' + (kind !== KIND.QUEEN ? ' · 可移动' : '')));
         }
-
-        tile.appendChild(glyph);
-        tile.appendChild(info);
-        tile.addEventListener('click', function () { onSpeciesTileClick(kind); });
         speciesBar.appendChild(tile);
       });
     }
 
-    function onSpeciesTileClick(kind) {
-      if (!state) return;
-      if (ui.mode === 'POTION_KIND') {
-        try {
-          var res = SH.buyItem(state, 'SUPER_POTION', kind);
-          ui.mode = 'IDLE';
-          clearSelection();
-          sfx('promote');
-          setMessage(D.ITEMS.SUPER_POTION.name + '：' + UI.kindLabel(kind) + ' 已满级（-' + res.price + ' 金币）', 'success');
-          refreshAll();
-        } catch (err) {
-          sfx('error');
-          setMessage(UI.reasonText(err), 'error');
-        }
+    // 兵种卡单击：装填种植 + 出现能量确认；确认后每点一次买 1 能量
+    function onSpeciesTap(kind) {
+      if (!state || !ui) return;
+      if (ui.locked || ui.transitioning || replay.isActive() || UI.isModalOpen()) return;
+      if (kind === KIND.KING) {
+        setMessage(R.findKing(state.board) ? '王镇守底线：不能攻击、移动或被铲除。' : '点击白方 1-4 行空格放置王。', 'info');
         return;
       }
-      if (ui.mode === 'UPGRADE_KIND') {
-        try {
-          PROG.applyPreChoice(state, PRE.UPGRADE, kind);
-          PROG.startWave(state);
-          ui.mode = 'IDLE';
-          sfx('turn');
-          setMessage('三选一：' + UI.kindLabel(kind) + ' +1 能量。本波僵尸先行动……', 'success');
-          refreshAll();
-          autoSaveIfPossible();
-          runZombiePhase();
-        } catch (err) {
-          sfx('error');
-          setMessage(UI.reasonText(err), 'error');
-        }
+      if (ui.mode === 'POTION_KIND') { applyPotionTo(kind); return; }
+      if (!shopOpen()) {
+        sfx('error');
+        setMessage('当前不是你的操作阶段。', 'warn');
         return;
+      }
+      var lv = state.species.level[kind];
+      var max = D.PLANTS[kind].maxLevel;
+      var full = countOnBoard(kind) >= D.PLANTS[kind].maxCount;
+      if (ui.energyConfirmKind === kind && lv < max) {
+        buyEnergyClick(kind);
+        return;
+      }
+      ui.energyConfirmKind = lv < max ? kind : null;
+      ui.cartCol = 0;
+      if (!full) {
+        ui.mode = 'PLACE_PLANT';
+        ui.pendingKind = kind;
+        ui.placeHints = computePlaceHints(kind);
+        clearSelection();
+      }
+      var bits = [];
+      if (lv < max) bits.push('再点【' + UI.kindLabel(kind) + '】买 1 能量（' + U.energyPrice(kind, lv) + '金）');
+      if (!full) bits.push('点棋盘绿格或拖兵种卡到棋盘种下（' + D.PLANTS[kind].cost + '金）');
+      else bits.push(UI.kindLabel(kind) + ' 场上已满');
+      sfx('click');
+      setMessage(bits.join(' · '), 'info');
+      refreshAll();
+    }
+
+    function applyPotionTo(kind) {
+      try {
+        var res = SH.buyItem(state, 'SUPER_POTION', kind);
+        ui.mode = 'IDLE';
+        ui.energyConfirmKind = null;
+        clearSelection();
+        sfx('promote');
+        setMessage(D.ITEMS.SUPER_POTION.name + '：' + UI.kindLabel(kind) + ' 已满级（-' + res.price + ' 金币）', 'success');
+        refreshAll();
+      } catch (err) {
+        sfx('error');
+        setMessage(UI.reasonText(err), 'error');
       }
     }
 
@@ -466,9 +547,11 @@
       if (!shopOpen()) return;
       try {
         var price = U.buyEnergy(state.species, state, kind);
-        clearSelection();
         sfx('buy');
-        setMessage('获得 1 能量：' + UI.kindLabel(kind) + '（-' + price + ' 金币）', 'success');
+        var lv = state.species.level[kind];
+        var maxed = lv >= D.PLANTS[kind].maxLevel;
+        if (maxed) ui.energyConfirmKind = null;
+        setMessage('获得 1 能量：' + UI.kindLabel(kind) + (maxed ? '（已满级！）' : '') + '（-' + price + ' 金币）', 'success');
       } catch (err) {
         sfx('error');
         setMessage(UI.reasonText(err), 'error');
@@ -476,356 +559,275 @@
       refreshAll();
     }
 
-    // —— 面板 ——
-    function section(title) {
-      var card = UI.el('div', 'panel-card');
-      if (title) card.appendChild(UI.el('h3', null, title));
-      return card;
-    }
-
-    function refreshPanel() {
-      if (!panelEl) return;
-      UI.clear(panelEl);
-      if (!state) return;
-      panelEl.appendChild(buildStatusCard());
+    // —— 能量豆槽（开局三选一的替代：拖到兵种=升级能量 / 拖到棋盘=调整站位） ——
+    function refreshBean() {
+      if (!beanSlot) return;
+      UI.clear(beanSlot);
+      if (!state) { beanSlot.classList.add('hidden'); return; }
       var king = R.findKing(state.board);
-
-      if (!king) {
-        panelEl.appendChild(buildPlaceKingCard());
-      } else {
-        if (state.phase === PHASE.PLACEMENT) {
-          if (state.preChoice === null) panelEl.appendChild(buildPreChoiceCard());
-          else if (state.preChoice === PRE.LAYOUT) panelEl.appendChild(buildLayoutCard());
-        }
-        if (ui.mode === 'PROMOTION_PICK') panelEl.appendChild(buildPromotionCard());
-        else if (state.phase === PHASE.PLAYER_TURN) panelEl.appendChild(buildTurnCard());
-        else if (state.phase === PHASE.ZOMBIE_TURN) panelEl.appendChild(buildZombieWaitCard());
-        if ((state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN) && ui.mode !== 'PROMOTION_PICK') {
-          panelEl.appendChild(buildShopCard());
-        }
+      var inPlacement = state.phase === PHASE.PLACEMENT && !!king;
+      var showBean = inPlacement && state.preChoice === null;
+      var showGo = inPlacement && state.preChoice === PRE.LAYOUT;
+      beanSlot.classList.toggle('hidden', !showBean && !showGo);
+      if (showBean) {
+        var orb = UI.el('div', 'bean');
+        orb.textContent = '☀';
+        beanSlot.appendChild(orb);
+        beanSlot.appendChild(UI.el('div', 'bean-hint',
+          '能量豆：拖到兵种卡 = 升级能量 · 拖到棋盘 = 调整站位。不用豆、直接点植物开打 = 先下手为强'));
+      } else if (showGo) {
+        var go = UI.el('button', 'btn primary bean-go', '开战 · 第 ' + state.level + ' 天');
+        go.type = 'button';
+        go.addEventListener('click', startWaveFromLayout);
+        beanSlot.appendChild(go);
+        beanSlot.appendChild(UI.el('div', 'bean-hint', '调整站位：拖动植物到白方 1-4 行空格（兵限第 2 行）'));
       }
-      panelEl.appendChild(buildSystemCard());
-      if (ui.debugOn) panelEl.appendChild(buildDebugCard());
     }
 
-    var PHASE_TEXT = {};
-    PHASE_TEXT[PHASE.PLACEMENT] = '战前布局';
-    PHASE_TEXT[PHASE.PLAYER_TURN] = '你的回合';
-    PHASE_TEXT[PHASE.ZOMBIE_TURN] = '僵尸行动中';
-    PHASE_TEXT[PHASE.LOST] = '失守';
-    PHASE_TEXT[PHASE.WON] = '已通关';
+    function startWaveFromLayout() {
+      if (!state) return;
+      try {
+        ui.layoutPick = null;
+        PROG.startWave(state);
+        sfx('turn');
+        setMessage('布局完成，本波僵尸先行动……', 'info');
+        autoSaveIfPossible();
+        refreshAll();
+        runZombiePhase();
+      } catch (err) { setMessage(UI.reasonText(err), 'error'); }
+    }
 
-    var MODE_HINT = {
-      PLACE_PLANT: '种植模式',
-      SHOVEL: '铲子模式',
-      CART: '推车模式',
-      POTION_KIND: '超能药水',
-      UPGRADE_KIND: '升级植物'
-    };
-
-    function buildStatusCard() {
-      var card = section();
-      var head = UI.el('div', 'status-head');
-      head.appendChild(UI.el('h3', null, '第 ' + state.level + ' 天'));
-      head.appendChild(UI.el('span', 'phase-tag ' + String(state.phase).toLowerCase(), PHASE_TEXT[state.phase] || state.phase));
-      card.appendChild(head);
-      card.appendChild(UI.el('p', 'panel-sub', '先手：' +
-        (state.preChoice === null ? '待三选一' : (state.preChoice === PRE.UPGRADE ? '升级植物' : state.preChoice === PRE.LAYOUT ? '调整布局' : '先下手为强')) +
-        ' · 击杀 ' + state.stats.kills));
-
-      if (MODE_HINT[ui.mode]) {
-        var row = UI.el('div', 'mode-hint');
-        var text = MODE_HINT[ui.mode];
-        if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) text += '：' + UI.kindLabel(ui.pendingKind) + '（点击绿格，一次一株）';
-        else if (ui.mode === 'SHOVEL') text += '：点击或拖到植物上铲除（半价返还）';
-        else if (ui.mode === 'CART') text += '：点击一列清除僵尸';
-        else if (ui.mode === 'POTION_KIND') text += '：点击顶部兵种卡';
-        else if (ui.mode === 'UPGRADE_KIND') text += '：点击顶部兵种卡';
-        row.appendChild(UI.el('span', null, text));
-        var cancel = UI.el('button', 'btn tiny', '取消');
-        cancel.type = 'button';
-        cancel.addEventListener('click', cancelMode);
-        row.appendChild(cancel);
-        card.appendChild(row);
+    function beanToSpecies(kind) {
+      if (!state) return;
+      if (kind === KIND.KING) {
+        sfx('error');
+        setMessage('能量豆不能给王。', 'warn');
+        return;
       }
-      return card;
-    }
-
-    function buildPlaceKingCard() {
-      var card = section('放置国王');
-      card.appendChild(UI.el('p', null, '点击白方 1-4 行空格放下你的王。王不能攻击、移动或被铲除，王被击倒即失守。'));
-      if (runSlot) {
-        card.appendChild(UI.el('p', 'panel-sub', '本局绑定 第 ' + runSlot.chapter + ' 章 · 槽位 ' + runSlot.slot + '（自动存档）；要切换存档请返回章节。'));
+      if (state.preChoice !== null) { setMessage('本波能量豆已用过。', 'warn'); return; }
+      try {
+        PROG.applyPreChoice(state, PRE.UPGRADE, kind);
+        ui.energyConfirmKind = null;
+        ui.mode = 'IDLE';
+        clearSelection();
+        PROG.startWave(state);
+        sfx('turn');
+        setMessage('能量豆：' + UI.kindLabel(kind) + ' +1 能量。本波僵尸先行动……', 'success');
+        autoSaveIfPossible();
+        refreshAll();
+        runZombiePhase();
+      } catch (err) {
+        sfx('error');
+        setMessage(UI.reasonText(err), 'error');
+        refreshAll();
       }
-      return card;
     }
 
-    function buildPreChoiceCard() {
-      var card = section('三选一 · 开战准备');
-      card.appendChild(UI.el('p', 'panel-sub', '选择一项立即开波；直接点击己方植物视为「先下手为强」。'));
-      var choices = [
-        ['升级植物', '选定兵种 +1 能量', function () {
-          ui.mode = 'UPGRADE_KIND';
-          sfx('click');
-          setMessage('三选一：点击顶部兵种卡，为它 +1 能量。', 'info');
-          refreshAll();
-        }],
-        ['调整布局', '免费搬动植物', function () {
-          try {
-            PROG.applyPreChoice(state, PRE.LAYOUT);
-            sfx('click2');
-            setMessage('调整布局：点击植物 → 点空格移动，完成后开始本波。', 'info');
-            refreshAll();
-          } catch (err) { setMessage(UI.reasonText(err), 'error'); }
-        }],
-        ['先下手为强', '本波由你先行动', function () {
-          try {
-            PROG.applyPreChoice(state, PRE.FIRST_STRIKE);
-            PROG.startWave(state);
-            sfx('turn');
-            setMessage('先下手为强！本波由你先行动。', 'success');
-            autoSaveIfPossible();
-            refreshAll();
-          } catch (err) { setMessage(UI.reasonText(err), 'error'); }
-        }]
-      ];
-      choices.forEach(function (c) {
-        var btn = UI.el('button', 'btn choice');
-        btn.type = 'button';
-        btn.appendChild(UI.el('span', 'choice-name', c[0]));
-        btn.appendChild(UI.el('span', 'choice-desc', c[1]));
-        btn.addEventListener('click', c[2]);
-        card.appendChild(btn);
-      });
-      return card;
+    function beanToBoard() {
+      if (!state || state.preChoice !== null) return;
+      try {
+        PROG.applyPreChoice(state, PRE.LAYOUT);
+        sfx('click2');
+        setMessage('调整站位：拖动植物到新位置，或点植物再点空格；完成后点「开战」。', 'info');
+        refreshAll();
+      } catch (err) { setMessage(UI.reasonText(err), 'error'); }
     }
 
-    function buildLayoutCard() {
-      var card = section('调整布局');
-      card.appendChild(UI.el('p', null, '点击植物 → 点击白方空位移动（兵仍限第 2 行）。完成后开始本波。'));
-      if (ui.layoutPick) {
-        card.appendChild(UI.el('p', 'panel-sub', '已选中：' + B.toAlgebraic(ui.layoutPick.row, ui.layoutPick.col)));
-      }
-      var btn = UI.el('button', 'btn primary', '完成布局，开始第 ' + state.level + ' 天');
-      btn.type = 'button';
-      btn.addEventListener('click', function () {
-        try {
-          ui.layoutPick = null;
-          PROG.startWave(state);
-          sfx('turn');
-          setMessage('布局完成，本波僵尸先行动……', 'info');
-          autoSaveIfPossible();
-          refreshAll();
-          runZombiePhase();
-        } catch (err) { setMessage(UI.reasonText(err), 'error'); }
-      });
-      card.appendChild(btn);
-      return card;
-    }
-
-    function buildPromotionCard() {
-      var card = section('兵升变 · 选择兵种');
-      card.appendChild(UI.el('p', null, '兵抵达黑方底线！选择升变兵种（继承其兵种等级），再点击白方 1-4 行空位落子。'));
-      PR.VALID_TARGETS.forEach(function (kind) {
-        var cfg = D.PLANTS[kind];
-        var lv = state.species.level[kind];
-        var count = countOnBoard(kind);
-        var full = count >= cfg.maxCount;
-        var btn = UI.el('button', 'btn choice' + (ui.promotionKind === kind ? ' active' : ''));
-        btn.type = 'button';
-        btn.disabled = full;
-        btn.appendChild(UI.el('span', 'choice-name', '升变为【' + UI.kindLabel(kind) + '】 Lv' + lv));
-        btn.appendChild(UI.el('span', 'choice-desc', full ? '已达上限 ' + count + '/' + cfg.maxCount : '场上 ' + count + '/' + cfg.maxCount + ' · 攻 ' + fmtHp(C.plantAttackAt(kind, lv)) + ' / 血 ' + fmtHp(plantHpAt(kind, lv))));
-        btn.addEventListener('click', function () { choosePromotionKind(kind); });
-        card.appendChild(btn);
-      });
-      if (ui.promotionKind) {
-        card.appendChild(UI.el('p', 'panel-sub', '落子目标：白方 1-4 行绿色空格（仅空格）'));
-      }
-      return card;
-    }
-
-    function buildTurnCard() {
-      var card = section('你的回合');
-      var sel = ui.selected;
-      if (sel) {
-        var piece = B.getCell(state.board, sel.row, sel.col);
-        if (piece) {
-          var lv = state.species.level[piece.kind];
-          var info = UI.el('p', null, '已选【' + UI.kindLabel(piece.kind) + '】Lv' + lv + ' @ ' + B.toAlgebraic(sel.row, sel.col));
-          card.appendChild(info);
-          card.appendChild(UI.el('p', 'panel-sub', '红格可攻击' + (ui.moveHints.length ? ' · 蓝点可移动' : '') + '（再点自身取消）'));
-          var maxT = D.TARGET_COUNTS[piece.kind][lv - 1];
-          if (ui.attackTargets.length > 0) {
-            var pickedText = ui.picked.map(function (p) { return B.toAlgebraic(p.row, p.col); }).join('、');
-            if (pickedText) card.appendChild(UI.el('p', 'panel-sub', '已锁定目标：' + pickedText));
-            var fire = UI.el('button', 'btn primary', '发射' + (maxT > 1 ? '（' + ui.picked.length + '/' + maxT + '）' : ''));
-            fire.type = 'button';
-            fire.disabled = ui.picked.length < 1;
-            fire.addEventListener('click', function () {
-              var p = B.getCell(state.board, sel.row, sel.col);
-              if (p) fireAttack(p, ui.picked.slice());
-            });
-            card.appendChild(fire);
-          }
-        }
-      } else if (ui.actionables.length === 0) {
-        card.appendChild(UI.el('p', 'warn-text', '当前没有可行动的植物（升级或移动解锁后即可行动）。'));
-      } else {
-        card.appendChild(UI.el('p', null, '点击带金环的植物行动；每回合只能行动 1 次。'));
-      }
-      var skip = UI.el('button', 'btn small ghost', '跳过行动');
-      skip.type = 'button';
-      skip.addEventListener('click', doSkipAction);
-      card.appendChild(skip);
-      return card;
-    }
-
-    function buildZombieWaitCard() {
-      var card = section('僵尸回合');
-      card.appendChild(UI.el('p', null, '僵尸正在行动……点击棋盘可跳过回放。'));
-      return card;
-    }
-
-    function buildShopCard() {
-      var card = section('商店');
-      var goldRow = UI.el('div', 'shop-gold', '金币 ' + state.gold);
-      card.appendChild(goldRow);
-      var grid = UI.el('div', 'shop-grid');
-      SH.PLANT_KINDS.forEach(function (kind) {
-        var cfg = D.PLANTS[kind];
-        var count = countOnBoard(kind);
-        var full = count >= cfg.maxCount;
-        var btn = UI.el('button', 'shop-item plant' + (ui.pendingKind === kind && ui.mode === 'PLACE_PLANT' ? ' active' : ''));
-        btn.type = 'button';
-        btn.disabled = full;
-        btn.appendChild(UI.el('span', 'item-glyph', D.GLYPH[kind]));
-        var txt = UI.el('span', 'item-text');
-        txt.appendChild(UI.el('span', 'item-name', UI.kindLabel(kind) + (full ? '（已满）' : '')));
-        txt.appendChild(UI.el('span', 'item-sub', cfg.cost + ' 金 · ' + count + '/' + cfg.maxCount));
-        btn.appendChild(txt);
-        btn.addEventListener('click', function () { armPlantMode(kind); });
-        grid.appendChild(btn);
-      });
-      card.appendChild(grid);
-
-      var itemGrid = UI.el('div', 'shop-grid items');
-      function addItem(itemId, label, sub, opts) {
+    // —— 道具栏 ——
+    function refreshItems() {
+      if (!itemBar) return;
+      UI.clear(itemBar);
+      if (!state) return;
+      var usable = (state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN) &&
+        ui.mode !== 'PROMOTION_PICK' && !!R.findKing(state.board);
+      function addTile(glyph, name, priceText, opts) {
         opts = opts || {};
-        var btn = UI.el('button', 'shop-item item');
+        var btn = UI.el('button', 'item-tile');
         btn.type = 'button';
-        btn.disabled = !!opts.disabled;
-        btn.appendChild(UI.el('span', 'item-glyph', opts.glyph || '✦'));
-        var txt = UI.el('span', 'item-text');
-        txt.appendChild(UI.el('span', 'item-name', label));
-        txt.appendChild(UI.el('span', 'item-sub', sub));
-        btn.appendChild(txt);
-        btn.addEventListener('click', function () { buyItemClick(itemId); });
-        itemGrid.appendChild(btn);
+        btn.disabled = !usable || !!opts.disabled;
+        btn.appendChild(UI.el('span', 'it-glyph', glyph));
+        btn.appendChild(UI.el('span', 'it-name', name));
+        btn.appendChild(UI.el('span', 'it-price', priceText));
+        btn.addEventListener('click', opts.onClick || function () {});
+        itemBar.appendChild(btn);
+        return btn;
       }
-      addItem('SUPER_POTION', '超能药水', D.ITEMS.SUPER_POTION.cost + ' 金 · 选兵种满级',
-        { glyph: '✚', disabled: state.gold < D.ITEMS.SUPER_POTION.cost });
+      addTile('✚', '药水', D.ITEMS.SUPER_POTION.cost, {
+        disabled: state.gold < D.ITEMS.SUPER_POTION.cost,
+        onClick: function () { buyItemClick('SUPER_POTION'); }
+      });
       var gainerOwned = SH.goldGainerCount(state) >= D.ECONOMY.GOLD_GAINER_TOTAL_MAX;
-      addItem('GOLD_GAINER', '金币人', gainerOwned ? '已持有' : D.ITEMS.GOLD_GAINER.cost + ' 金 · 每波 +50',
-        { glyph: '◉', disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER.cost });
-      addItem('GOLD_GAINER_PLUS', '金币人 PLUS', gainerOwned ? '已持有' : D.ITEMS.GOLD_GAINER_PLUS.cost + ' 金 · 每波 +100',
-        { glyph: '◉', disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER_PLUS.cost });
-      addItem('CART', '小推车', D.ITEMS.CART.cost + ' 金 · 清一列',
-        { glyph: '☄', disabled: state.gold < D.ITEMS.CART.cost });
+      addTile('◉', '金币人', gainerOwned ? '已持' : D.ITEMS.GOLD_GAINER.cost, {
+        disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER.cost,
+        onClick: function () { buyItemClick('GOLD_GAINER'); }
+      });
+      addTile('◉', '金币+', gainerOwned ? '已持' : D.ITEMS.GOLD_GAINER_PLUS.cost, {
+        disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER_PLUS.cost,
+        onClick: function () { buyItemClick('GOLD_GAINER_PLUS'); }
+      });
+      addTile('☄', '推车', D.ITEMS.CART.cost, {
+        disabled: state.gold < D.ITEMS.CART.cost,
+        onClick: function () { buyItemClick('CART'); }
+      });
       var x8Price = SH.cartX8Price(state);
-      addItem('CART_X8', '小推车 ×8', x8Price === 0 ? '首次免费 · 清全场' : x8Price + ' 金 · 清全场',
-        { glyph: '☄☄', disabled: state.gold < x8Price });
-
-      var shovelBtn = UI.el('button', 'shop-item item shovel' + (ui.mode === 'SHOVEL' ? ' active' : ''));
+      addTile('☄☄', '推车×8', x8Price === 0 ? '免费' : String(x8Price), {
+        disabled: state.gold < x8Price,
+        onClick: function () { buyItemClick('CART_X8'); }
+      });
+      var shovelBtn = UI.el('button', 'item-tile shovel' + (ui.mode === 'SHOVEL' ? ' active' : ''));
       shovelBtn.type = 'button';
-      shovelBtn.appendChild(UI.el('span', 'item-glyph', '⛏'));
-      var shovelTxt = UI.el('span', 'item-text');
-      shovelTxt.appendChild(UI.el('span', 'item-name', D.ITEMS.SHOVEL.name));
-      shovelTxt.appendChild(UI.el('span', 'item-sub', '免费 · 点击或拖到植物上铲除（半价返还）'));
-      shovelBtn.appendChild(shovelTxt);
+      shovelBtn.disabled = !usable;
+      shovelBtn.appendChild(UI.el('span', 'it-glyph', '⛏'));
+      shovelBtn.appendChild(UI.el('span', 'it-name', '铲子'));
+      shovelBtn.appendChild(UI.el('span', 'it-price', '返还半价'));
       shovelBtn.addEventListener('click', function () {
         if (nowMs() - lastShovelDragAt < 350) return;
         if (ui.mode === 'SHOVEL') { cancelMode(); return; }
         armShovelMode();
       });
-      itemGrid.appendChild(shovelBtn);
-      card.appendChild(itemGrid);
-      return card;
+      itemBar.appendChild(shovelBtn);
     }
 
-    function buildSystemCard() {
-      var card = section('系统');
-      if (runSlot) {
-        card.appendChild(UI.el('p', 'panel-sub', '自动存档：第 ' + runSlot.chapter + ' 章 · 槽位 ' + runSlot.slot + '（每波开始时写入）'));
+    // —— 底部操作条（模式提示 / 选中植物 / 升变 / 跳过 / 调试） ——
+    var MODE_HINT = {
+      PLACE_PLANT: '种植模式',
+      SHOVEL: '铲子模式',
+      CART: '推车模式',
+      POTION_KIND: '超能药水'
+    };
+
+    function stripBtn(label, handler, opts) {
+      opts = opts || {};
+      var btn = UI.el('button', 'btn tiny' + (opts.primary ? ' primary' : ''), label);
+      btn.type = 'button';
+      btn.disabled = !!opts.disabled;
+      if (opts.active) btn.classList.add('active');
+      btn.addEventListener('click', handler);
+      return btn;
+    }
+
+    function stripRow(text) {
+      var row = UI.el('div', 'strip-row');
+      if (text) row.appendChild(UI.el('span', 'strip-text', text));
+      return row;
+    }
+
+    function modeText() {
+      if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) {
+        return '种植【' + UI.kindLabel(ui.pendingKind) + '】' + D.PLANTS[ui.pendingKind].cost + ' 金：点绿格种下';
       }
-      var row = UI.el('div', 'btn-row');
-      var helpBtn = UI.el('button', 'btn small ghost', '玩法说明');
-      helpBtn.type = 'button';
-      helpBtn.addEventListener('click', openHelpModal);
-      row.appendChild(helpBtn);
-      var exitBtn = UI.el('button', 'btn small ghost', '返回章节');
-      exitBtn.type = 'button';
-      exitBtn.addEventListener('click', confirmExit);
-      row.appendChild(exitBtn);
-      card.appendChild(row);
-      return card;
+      if (ui.mode === 'SHOVEL') return '铲子：点或拖到植物上铲除（半价返还）';
+      if (ui.mode === 'CART') return '小推车：点一列清除该列僵尸';
+      if (ui.mode === 'POTION_KIND') return '药水：点一个兵种卡使其瞬间满级';
+      return MODE_HINT[ui.mode] || '';
     }
 
-    function buildDebugCard() {
-      var card = section('调试（debug）');
-      var row = UI.el('div', 'btn-row');
-      var goldBtn = UI.el('button', 'btn small', '+999999 金币');
-      goldBtn.type = 'button';
-      goldBtn.addEventListener('click', function () {
-        state.gold += D.ECONOMY.DEBUG_GOLD_GRANT;
-        ui.debugUsed = true;
-        sfx('coin');
-        setMessage('调试：金币 +' + D.ECONOMY.DEBUG_GOLD_GRANT, 'warn');
-        refreshAll();
-      });
-      row.appendChild(goldBtn);
-      var resetLv = UI.el('button', 'btn small ghost', '兵种等级重置');
-      resetLv.type = 'button';
-      resetLv.addEventListener('click', function () {
-        var fresh = U.createSpeciesLevels();
-        Object.keys(fresh.level).forEach(function (k) {
-          state.species.level[k] = fresh.level[k];
-          state.species.energy[k] = fresh.energy[k];
+    function refreshPanel() {
+      if (!panelEl) return;
+      UI.clear(panelEl);
+      if (!state) { panelEl.classList.add('hidden'); return; }
+      var king = R.findKing(state.board);
+
+      if (!king) {
+        panelEl.appendChild(stripRow('点击白方 1-4 行空格放置王（王不能攻击、移动或被铲除）'));
+      }
+
+      if (MODE_HINT[ui.mode]) {
+        var row = stripRow(modeText());
+        row.appendChild(stripBtn('取消', cancelMode));
+        panelEl.appendChild(row);
+      }
+
+      if (ui.mode === 'PROMOTION_PICK') {
+        panelEl.appendChild(stripRow('兵升变：选择兵种，再点白方 1-4 行绿格落子'));
+        var kindsRow = UI.el('div', 'strip-row');
+        PR.VALID_TARGETS.forEach(function (kind) {
+          var full = countOnBoard(kind) >= D.PLANTS[kind].maxCount;
+          kindsRow.appendChild(stripBtn(
+            UI.kindLabel(kind) + (full ? '·满' : '') + (ui.promotionKind === kind ? ' ✓' : ''),
+            function () { choosePromotionKind(kind); },
+            { disabled: full, active: ui.promotionKind === kind }
+          ));
         });
-        ui.debugUsed = true;
-        clearSelection();
-        setMessage('调试：全部兵种回到 1 级。', 'warn');
-        refreshAll();
-      });
-      row.appendChild(resetLv);
-      card.appendChild(row);
-      var jumpRow = UI.el('div', 'debug-row');
-      jumpRow.appendChild(UI.el('span', null, '跳关：'));
-      var sel = UI.el('select', 'debug-select');
-      for (var i = 1; i <= D.TOTAL_LEVELS; i += 1) {
-        var opt = UI.el('option');
-        opt.value = String(i);
-        opt.textContent = '第 ' + i + ' 天';
-        sel.appendChild(opt);
+        panelEl.appendChild(kindsRow);
+        if (ui.promotionKind) panelEl.appendChild(stripRow('点击白方 1-4 行绿色空格落子（仅空格）'));
       }
-      sel.value = String(state.level);
-      jumpRow.appendChild(sel);
-      var jumpBtn = UI.el('button', 'btn small', '跳转');
-      jumpBtn.type = 'button';
-      jumpBtn.addEventListener('click', function () {
-        try {
+
+      var sel = ui.selected;
+      if (sel && state.phase === PHASE.PLAYER_TURN) {
+        var piece = B.getCell(state.board, sel.row, sel.col);
+        if (piece) {
+          var lv = state.species.level[piece.kind];
+          var maxT = D.TARGET_COUNTS[piece.kind][lv - 1];
+          var srow = stripRow('【' + UI.kindLabel(piece.kind) + '】Lv' + lv + ' @' + B.toAlgebraic(sel.row, sel.col) +
+            ' · 红格攻击' + (ui.moveHints.length ? ' · 蓝点移动' : ''));
+          if (ui.attackTargets.length > 0 && maxT > 1) {
+            srow.appendChild(stripBtn('发射 ' + ui.picked.length + '/' + maxT, function () {
+              var p = B.getCell(state.board, sel.row, sel.col);
+              if (p) fireAttack(p, ui.picked.slice());
+            }, { primary: true, disabled: ui.picked.length < 1 }));
+          }
+          srow.appendChild(stripBtn('取消', cancelMode));
+          panelEl.appendChild(srow);
+        }
+      }
+
+      if (state.phase === PHASE.PLAYER_TURN && ui.mode === 'IDLE' && !ui.selected && king) {
+        var skipRow = stripRow('每回合可让 1 株植物行动 1 次 · 双击僵尸可自动攻击');
+        skipRow.appendChild(stripBtn('跳过行动', doSkipAction));
+        panelEl.appendChild(skipRow);
+      }
+
+      if (state.phase === PHASE.ZOMBIE_TURN) {
+        panelEl.appendChild(stripRow('僵尸行动中……点击棋盘可跳过回放'));
+      }
+
+      if (ui.debugOn) {
+        var drow = UI.el('div', 'strip-row');
+        drow.appendChild(stripBtn('+999999 金币', function () {
+          state.gold += D.ECONOMY.DEBUG_GOLD_GRANT;
+          ui.debugUsed = true;
+          sfx('coin');
+          setMessage('调试：金币 +' + D.ECONOMY.DEBUG_GOLD_GRANT, 'warn');
+          refreshAll();
+        }));
+        drow.appendChild(stripBtn('等级重置', function () {
+          var fresh = U.createSpeciesLevels();
+          Object.keys(fresh.level).forEach(function (k) {
+            state.species.level[k] = fresh.level[k];
+            state.species.energy[k] = fresh.energy[k];
+          });
           ui.debugUsed = true;
           clearSelection();
-          cancelModeSilent();
-          PROG.jumpToLevel(state, parseInt(sel.value, 10));
-          sfx('turn');
-          setMessage('调试：跳转到第 ' + state.level + ' 天。', 'warn');
+          setMessage('调试：全部兵种回到 1 级。', 'warn');
           refreshAll();
-        } catch (err) { setMessage(UI.reasonText(err), 'error'); }
-      });
-      jumpRow.appendChild(jumpBtn);
-      card.appendChild(jumpRow);
-      return card;
+        }));
+        var selJump = UI.el('select', 'debug-select');
+        for (var i = 1; i <= D.TOTAL_LEVELS; i += 1) {
+          var opt = UI.el('option');
+          opt.value = String(i);
+          opt.textContent = '第 ' + i + ' 天';
+          selJump.appendChild(opt);
+        }
+        selJump.value = String(state.level);
+        drow.appendChild(selJump);
+        drow.appendChild(stripBtn('跳转', function () {
+          try {
+            ui.debugUsed = true;
+            clearSelection();
+            cancelModeSilent();
+            PROG.jumpToLevel(state, parseInt(selJump.value, 10));
+            sfx('turn');
+            setMessage('调试：跳转到第 ' + state.level + ' 天。', 'warn');
+            refreshAll();
+          } catch (err) { setMessage(UI.reasonText(err), 'error'); }
+        }));
+        panelEl.appendChild(drow);
+      }
+
+      if (!panelEl.firstChild) panelEl.classList.add('empty');
+      else panelEl.classList.remove('empty');
+      panelEl.classList.remove('hidden');
     }
 
     // —— 画布交互 ——
@@ -847,7 +849,11 @@
       if (ui.locked || ui.transitioning) return;
       var sq = cellFromEvent(e);
       if (!sq) return;
-      handleCellClick(sq);
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无捕获 */ }
+      var piece = B.getCell(state.board, sq.row, sq.col);
+      var couldDrag = state.phase === PHASE.PLACEMENT && state.preChoice === PRE.LAYOUT &&
+        !!piece && piece.owner === D.OWNER.PLANT;
+      canvasPress = { sq: sq, x0: e.clientX, y0: e.clientY, moved: false, couldDrag: couldDrag };
     });
 
     canvas.addEventListener('pointermove', function (e) {
@@ -855,12 +861,66 @@
       var sq = cellFromEvent(e);
       ui.hover = sq;
       ui.pointer = sq ? { row: sq.row, col: sq.col } : null;
-      if (ui.mode === 'CART') ui.cartCol = sq ? sq.col : 0;
+      if (ui.mode === 'CART' && !ui.locked) ui.cartCol = sq ? sq.col : 0;
+      if (canvasPress && !ui.locked) {
+        var dx = e.clientX - canvasPress.x0;
+        var dy = e.clientY - canvasPress.y0;
+        if (dx * dx + dy * dy > 100) canvasPress.moved = true;
+        if (canvasPress.moved && canvasPress.couldDrag && !ui.dragPlant) {
+          var p0 = B.getCell(state.board, canvasPress.sq.row, canvasPress.sq.col);
+          if (p0 && p0.owner === D.OWNER.PLANT) {
+            ui.dragPlant = { from: { row: p0.row, col: p0.col } };
+            ui.layoutPick = null;
+            sfx('click');
+            setMessage('拖动【' + UI.kindLabel(p0.kind) + '】到白方 1-4 行空位放开' +
+              (p0.kind === KIND.PAWN ? '（兵限第 2 行）' : '') + '。', 'info');
+            refreshAll();
+          }
+        }
+      }
       updateCursorGhost();
+    });
+
+    canvas.addEventListener('pointerup', function (e) {
+      if (!state) return;
+      var press = canvasPress;
+      canvasPress = null;
+      if (!press) return;
+      if (ui.dragPlant) {
+        var from = ui.dragPlant.from;
+        ui.dragPlant = null;
+        updateCursorGhost();
+        if (ui.locked || ui.transitioning || UI.isModalOpen() || replay.isActive()) return;
+        var sq = cellAtClientPoint(e.clientX, e.clientY);
+        if (sq && (sq.row !== from.row || sq.col !== from.col)) {
+          layoutMove(from, sq);
+        } else if (sq) {
+          // 拖回原格视为点选
+          layoutClick(press.sq, B.getCell(state.board, press.sq.row, press.sq.col));
+        } else {
+          setMessage('已取消拖动。', 'info');
+          refreshAll();
+        }
+        return;
+      }
+      updateCursorGhost();
+      if (!press.moved) handleTap(press.sq);
+    });
+
+    canvas.addEventListener('pointercancel', function () {
+      canvasPress = null;
+      if (!ui) return;
+      if (ui.dragPlant) {
+        ui.dragPlant = null;
+        setMessage('已取消拖动。', 'info');
+        updateCursorGhost();
+        refreshAll();
+      }
     });
 
     canvas.addEventListener('pointerleave', function () {
       if (!state) return;
+      if (canvasPress && canvasPress.moved) return; // 拖拽中保留悬停
       ui.hover = null;
       ui.pointer = null;
       if (ui.mode === 'CART') ui.cartCol = 0;
@@ -874,6 +934,45 @@
       cancelMode();
     });
 
+    // 单击（pointerup 且未拖动）；同一格 340ms 内二击 = 双击
+    function handleTap(sq) {
+      if (!state || ui.locked || ui.transitioning || replay.isActive() || UI.isModalOpen()) return;
+      var t = nowMs();
+      var dbl = lastTapInfo && lastTapInfo.row === sq.row && lastTapInfo.col === sq.col &&
+        (t - lastTapInfo.t) < 340;
+      lastTapInfo = { row: sq.row, col: sq.col, t: t };
+      if (dbl) {
+        var cell = B.getCell(state.board, sq.row, sq.col);
+        if (cell && cell.owner === D.OWNER.ZOMBIE && tryAutoAttackZombie(sq)) return;
+      }
+      handleCellClick(sq);
+    }
+
+    // 双击僵尸：自动用攻击力最高且能命中的植物开火（象/车/后保留穿透多选）
+    function tryAutoAttackZombie(sq) {
+      if (!state || state.phase !== PHASE.PLAYER_TURN || state.playerActed) return false;
+      if (ui.mode !== 'IDLE' || ui.selected) return false;
+      var best = null;
+      B.listPieces(state.board).forEach(function (p) {
+        if (p.owner !== D.OWNER.PLANT || p.kind === KIND.KING) return;
+        var lvl = state.species.level[p.kind];
+        var targets = R.playerAttackTargets(p, state.board, lvl);
+        if (!inList(targets, sq)) return;
+        var maxT = D.TARGET_COUNTS[p.kind][lvl - 1];
+        var sliding = p.kind === KIND.BISHOP || p.kind === KIND.ROOK || p.kind === KIND.QUEEN;
+        var picked = (sliding && maxT > 1) ? R.targetsAlongRay(p, targets, sq, maxT) : [sq];
+        var score = C.plantAttackAt(p.kind, lvl) * 100 + picked.length;
+        if (!best || score > best.score) best = { piece: p, picked: picked, score: score };
+      });
+      if (!best) {
+        sfx('error');
+        setMessage('没有植物能攻击到这只僵尸。', 'warn');
+        return true;
+      }
+      fireAttack(best.piece, best.picked);
+      return true;
+    }
+
     function handleCellClick(sq) {
       if (state.phase === PHASE.LOST || state.phase === PHASE.WON || state.result === 'WON' || state.result === 'LOST') return;
       var cell = B.getCell(state.board, sq.row, sq.col);
@@ -886,7 +985,7 @@
         }
         ST.placeKing(state, sq.row, sq.col);
         sfx('plant');
-        setMessage('王已就位：' + B.toAlgebraic(sq.row, sq.col) + '。选择三选一，或点击植物直接先手开波。', 'success');
+        setMessage('王已就位：' + B.toAlgebraic(sq.row, sq.col) + '。拖能量豆到兵种卡（升级能量）或棋盘（调整站位），也可以直接点植物先手开波。', 'success');
         autoSaveIfPossible();
         refreshAll();
         return;
@@ -901,7 +1000,7 @@
         return;
       }
 
-      if (ui.mode === 'POTION_KIND' || ui.mode === 'UPGRADE_KIND') {
+      if (ui.mode === 'POTION_KIND') {
         cancelMode();
         return;
       }
@@ -943,7 +1042,9 @@
         return;
       }
       if (!cell && state.preChoice === null) {
-        setMessage('先在右侧三选一；或直接点击己方植物先手开波。', 'info');
+        setMessage('拖能量豆到兵种卡 = 升级能量、到棋盘 = 调整站位；或直接点击己方植物先手开波。', 'info');
+      } else if (cell && cell.owner === D.OWNER.ZOMBIE && state.preChoice === null) {
+        setMessage('僵尸占据此格。先用能量豆做开局选择，或直接点击己方植物先手开波。', 'info');
       }
     }
 
@@ -969,6 +1070,11 @@
         return;
       }
       if (!sel) {
+        if (cell && cell.owner === D.OWNER.ZOMBIE) {
+          if (inList(ui.attackableZombies, sq)) setMessage('双击这只僵尸：自动用攻击力最高的植物开火。', 'info');
+          else setMessage('没有植物能攻击到这只僵尸。', 'info');
+          return;
+        }
         if (cell) setMessage('先点击己方植物，再选择目标。', 'info');
         return;
       }
@@ -1348,24 +1454,6 @@
       return out;
     }
 
-    function armPlantMode(kind) {
-      if (!shopOpen()) return;
-      if (countOnBoard(kind) >= D.PLANTS[kind].maxCount) {
-        sfx('error');
-        setMessage(UI.kindLabel(kind) + ' 已达场上数量上限。', 'warn');
-        return;
-      }
-      if (ui.mode === 'PLACE_PLANT' && ui.pendingKind === kind) { cancelMode(); return; }
-      ui.mode = 'PLACE_PLANT';
-      ui.pendingKind = kind;
-      ui.placeHints = computePlaceHints(kind);
-      clearSelection();
-      sfx('click');
-      var hint = kind === KIND.PAWN ? '（兵只能种在第 2 行）' : '（白方 1-4 行）';
-      setMessage('种植【' + UI.kindLabel(kind) + '】：点击绿色格子' + hint + '，' + D.PLANTS[kind].cost + ' 金币。', 'info');
-      refreshAll();
-    }
-
     function armShovelMode() {
       if (!shopOpen()) return;
       ui.mode = 'SHOVEL';
@@ -1378,16 +1466,50 @@
     }
 
     // 调整布局：点植物 → 点白方 1-4 行空位，免费且不限次数；兵仍限第 2 行
+    function layoutCellValid(piece, sq) {
+      if (B.getCell(state.board, sq.row, sq.col)) return 'occupied';
+      if (sq.row < D.PLANT_ROW_MIN || sq.row > D.PLANT_ROW_MAX) return 'row';
+      if (piece.kind === KIND.PAWN && sq.row !== D.PAWN_PLANT_ROW) return 'pawnrow';
+      return null;
+    }
+
+    function layoutMove(from, to) {
+      var piece = B.getCell(state.board, from.row, from.col);
+      if (!piece || piece.owner !== D.OWNER.PLANT) {
+        ui.layoutPick = null;
+        refreshAll();
+        return;
+      }
+      var invalid = layoutCellValid(piece, to);
+      if (invalid) {
+        sfx('error');
+        if (invalid === 'occupied') setMessage('目标格已被占用，无法移动到该位置。', 'warn');
+        else if (invalid === 'row') setMessage('布局调整只能移动到白方 1-4 行。', 'warn');
+        else setMessage('兵只能留在第 2 行。', 'warn');
+        refreshAll();
+        return;
+      }
+      B.setCell(state.board, from.row, from.col, null);
+      piece.row = to.row;
+      piece.col = to.col;
+      B.setCell(state.board, to.row, to.col, piece);
+      ui.layoutPick = null;
+      sfx('step');
+      pushFx({ type: 'ring', row: to.row, col: to.col, color: '#8fd14f' });
+      setMessage('已将【' + UI.kindLabel(piece.kind) + '】移动到 ' + B.toAlgebraic(to.row, to.col) + '。', 'success');
+      refreshAll();
+    }
+
     function layoutClick(sq, cell) {
       if (!ui.layoutPick) {
         if (cell && cell.owner === D.OWNER.PLANT) {
           ui.layoutPick = { row: sq.row, col: sq.col };
           sfx('click');
-          setMessage('已选中【' + UI.kindLabel(cell.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，点击白方 1-4 行空位移动。', 'info');
+          setMessage('已选中【' + UI.kindLabel(cell.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，点击白方 1-4 行空位或直接拖动到新位置。', 'info');
           refreshAll();
           return;
         }
-        setMessage('调整布局：先点击一个己方植物。', 'info');
+        setMessage('调整站位：点击或拖动一个己方植物。', 'info');
         return;
       }
       var from = ui.layoutPick;
@@ -1410,47 +1532,37 @@
         refreshAll();
         return;
       }
-      if (cell) {
-        sfx('error');
-        setMessage('目标格已被占用，无法移动到该位置。', 'warn');
-        return;
-      }
-      if (sq.row > 4) {
-        sfx('error');
-        setMessage('布局调整只能移动到白方 1-4 行。', 'warn');
-        return;
-      }
-      if (piece.kind === KIND.PAWN && sq.row !== 2) {
-        sfx('error');
-        setMessage('兵只能留在第 2 行。', 'warn');
-        return;
-      }
-      B.setCell(state.board, from.row, from.col, null);
-      piece.row = sq.row;
-      piece.col = sq.col;
-      B.setCell(state.board, sq.row, sq.col, piece);
-      ui.layoutPick = null;
-      sfx('step');
-      setMessage('已将【' + UI.kindLabel(piece.kind) + '】移动到 ' + B.toAlgebraic(sq.row, sq.col) + '。', 'success');
-      refreshAll();
+      layoutMove(from, sq);
     }
 
-    function tryPlacePlant(sq) {
-      var kind = ui.pendingKind;
+    function dropPlantAt(kind, sq) {
+      if (!sq || !kind) return false;
+      if (!shopOpen()) {
+        setMessage('当前不是你的操作阶段。', 'warn');
+        return false;
+      }
       try {
         SH.buyAndPlacePlant(state, kind, sq.row, sq.col);
-        sfx('plant');
-        setMessage('种植成功：【' + UI.kindLabel(kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，-' + D.PLANTS[kind].cost + ' 金币。需要更多请重新点击商店。', 'success');
-        ui.mode = 'IDLE';
-        ui.pendingKind = null;
-        ui.placeHints = [];
-        clearSelection();
-        refreshAll();
       } catch (err) {
         sfx('error');
         setMessage(UI.reasonText(err), 'error');
         refreshAll();
+        return false;
       }
+      sfx('plant');
+      pushFx({ type: 'ring', row: sq.row, col: sq.col, color: '#8fd14f' });
+      setMessage('种植成功：【' + UI.kindLabel(kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，-' + D.PLANTS[kind].cost + ' 金币。', 'success');
+      ui.mode = 'IDLE';
+      ui.pendingKind = null;
+      ui.placeHints = [];
+      ui.energyConfirmKind = null;
+      clearSelection();
+      refreshAll();
+      return true;
+    }
+
+    function tryPlacePlant(sq) {
+      dropPlantAt(ui.pendingKind, sq);
     }
 
     function tryShovel(sq) {
@@ -1488,7 +1600,7 @@
         ui.mode = 'POTION_KIND';
         clearSelection();
         sfx('click');
-        setMessage('超能药水（' + D.ITEMS.SUPER_POTION.cost + ' 金币）：点击顶部兵种卡，使其瞬间满级。', 'info');
+        setMessage('超能药水（' + D.ITEMS.SUPER_POTION.cost + ' 金币）：点一个兵种卡使其瞬间满级。', 'info');
         refreshAll();
         return;
       }
@@ -1536,6 +1648,10 @@
       ui.cartCol = 0;
       ui.layoutPick = null;
       ui.dragShovel = false;
+      ui.dragKind = null;
+      ui.dragPlant = null;
+      ui.dragBean = false;
+      ui.energyConfirmKind = null;
     }
 
     function cancelMode() {
@@ -1569,66 +1685,84 @@
       });
     }
 
-    function openHelpModal() {
-      var wrap = UI.el('div', 'help-body');
-      var items = [
-        ['目标', '守住底线的白方王，清空场上所有僵尸即可过关；第一章共 20 天，第二至第五章待解锁开放。'],
-        ['存档', '每章有 3 个存档槽。冒险会自动写入当前槽位；章节界面可新建、打开或删除存档。'],
-        ['开局', '在 1-4 行空格放置王。王不能攻击、移动或被铲除，王被击倒即失守。'],
-        ['三选一', '每波开始前选择：升级植物（选定兵种 +1 能量）/ 调整布局（免费搬动）/ 先下手为强（本波你先行动）。直接点击己方植物视为先手开波。'],
-        ['回合', '每回合只能选择 1 株植物攻击或移动（满级解锁移动），之后全部僵尸按威望顺序行动。'],
-        ['种植限制', '兵只能种在第 2 行；马 / 象 / 车 / 后限白方 1-4 行；每种植物有场上数量上限。'],
-        ['购买与铲子', '点击植物一次只种一株。铲子免费：点击铲子再点植物，或把铲子拖到植物上，均可铲除并半价返还金币。'],
-        ['二级尸兵', '首次受击免死并被击退一格（连锁推移），之后变成普通尸兵；被推离棋盘直接死亡。'],
-        ['升变', '兵走到第 8 行后，选择马 / 象 / 车 / 后之一落回白方 1-4 行；若四者全满则兵不能走 7→8。'],
-        ['僵尸顺序', '尸兵 → 二级尸兵 → 尸马 → 尸象 → 尸车 → 尸后 → 尸王；活着的更高威望僵尸会提高低威望僵尸的「上线」概率。'],
-        ['尸王', '每回合推进 3 步，每步碾杀周围 3×3 的植物，无法被伤害。']
-      ];
-      items.forEach(function (it) {
-        var sec = UI.el('div', 'help-sec');
-        sec.appendChild(UI.el('h4', null, it[0]));
-        sec.appendChild(UI.el('p', null, it[1]));
-        wrap.appendChild(sec);
+    // —— 教学（分页，常驻入口，不主动弹出） ——
+    var HELP_PAGES = [
+      {
+        glyph: '♞',
+        title: '攻击僵尸',
+        lines: [
+          '你的回合：点带金环的植物，再点红格里的僵尸开火；象/车/后可一次选多个目标。',
+          '能被打到的僵尸脚下有橙色圈印；双击僵尸 = 自动用攻击力最高的植物攻击它。',
+          '每回合只有 1 株植物能行动；不想动就点「跳过行动」。'
+        ]
+      },
+      {
+        glyph: '⛏',
+        title: '购买植物与道具',
+        lines: [
+          '点兵种卡选兵种，再点棋盘绿格种下；也可以直接把兵种卡拖到棋盘格子上。',
+          '兵只能种在第 2 行；马/象/车/后限白方 1-4 行；每种植物有场上数量上限。',
+          '底部道具：药水让兵种满级、金币人每波产金、推车清列/清场；铲子铲除植物并返还半价。'
+        ]
+      },
+      {
+        glyph: '☀',
+        title: '升级植物',
+        lines: [
+          '点兵种卡出现「＋能量」确认，再点一次买 1 能量（可连续点）；能量集满自动升级，攻/血提升。',
+          '开局能量豆：拖到兵种卡 = 该兵种 +1 能量；拖到棋盘 = 调整站位（拖动植物换位）。',
+          '不用能量豆、直接点植物发动攻击 = 先下手为强，本波由你先行动。'
+        ]
+      },
+      {
+        glyph: '♔',
+        title: '守住你的王',
+        lines: [
+          '王不能攻击、移动或被铲除；王被击倒即失守。',
+          '清空场上所有僵尸即进入下一天，共 20 天。',
+          '兵走到第 8 行可升变为马/象/车/后，落回白方 1-4 行；进度会自动存档。'
+        ]
+      }
+    ];
+
+    function openHelpPage(idx) {
+      idx = Math.max(0, Math.min(HELP_PAGES.length - 1, idx || 0));
+      var page = HELP_PAGES[idx];
+      var wrap = UI.el('div', 'help-tutorial');
+      var dots = UI.el('div', 'tutorial-dots');
+      HELP_PAGES.forEach(function (_p, i) {
+        dots.appendChild(UI.el('span', 'tutorial-dot' + (i === idx ? ' on' : '')));
+      });
+      wrap.appendChild(dots);
+      wrap.appendChild(UI.el('div', 'tutorial-glyph', page.glyph));
+      wrap.appendChild(UI.el('h4', 'tutorial-title', page.title));
+      page.lines.forEach(function (line) {
+        wrap.appendChild(UI.el('p', 'tutorial-line', line));
       });
       var row = UI.el('div', 'modal-actions');
-      var ok = UI.el('button', 'btn primary', '知道了');
-      ok.type = 'button';
-      ok.addEventListener('click', UI.closeModal);
-      row.appendChild(ok);
+      if (idx > 0) {
+        var prev = UI.el('button', 'btn', '上一页');
+        prev.type = 'button';
+        prev.addEventListener('click', function () { openHelpPage(idx - 1); });
+        row.appendChild(prev);
+      }
+      if (idx < HELP_PAGES.length - 1) {
+        var next = UI.el('button', 'btn primary', '下一页（' + (idx + 2) + '/' + HELP_PAGES.length + '）');
+        next.type = 'button';
+        next.addEventListener('click', function () { openHelpPage(idx + 1); });
+        row.appendChild(next);
+      } else {
+        var done = UI.el('button', 'btn primary', '开始冒险');
+        done.type = 'button';
+        done.addEventListener('click', UI.closeModal);
+        row.appendChild(done);
+      }
       wrap.appendChild(row);
-      UI.openModal(wrap, { title: '玩法说明', wide: true });
+      UI.openModal(wrap, { title: '玩法教程（' + (idx + 1) + '/' + HELP_PAGES.length + '）', wide: false });
     }
 
-    // —— 教学 ——
-    function showTutorialIfNeeded() {
-      if (meta.tutorialDone) return;
-      var wrap = UI.el('div', 'help-body');
-      var items = [
-        ['1. 放王', '点击白方 1-4 行空格放下你的王——王不能攻击、移动或被铲除，被击倒即失守。'],
-        ['2. 三选一', '每波开始前：升级植物（选兵种 +1 能量）/ 调整布局 / 先下手为强。点植物直接行动也算先手。'],
-        ['3. 商店', '用金币种植植物：一次点击只种一株。铲子免费，点击铲子再点植物或拖到植物上即可铲除并半价返还。'],
-        ['4. 回合', '点击带金环的植物，红格攻击 / 蓝点移动；每回合只能行动一次，然后僵尸全部行动。'],
-        ['5. 升变', '兵走到第 8 行可升变为马 / 象 / 车 / 后，落回白方 1-4 行，继承兵种等级。'],
-        ['6. 过关', '清空全部僵尸进入下一天，共 20 天。守好你的王，冒险开始吧！'],
-        ['7. 存档', '每章 3 个存档槽，冒险自动保存在当前槽位；返回章节后可打开、删除或新建存档。']
-      ];
-      items.forEach(function (it) {
-        var sec = UI.el('div', 'help-sec');
-        sec.appendChild(UI.el('h4', null, it[0]));
-        sec.appendChild(UI.el('p', null, it[1]));
-        wrap.appendChild(sec);
-      });
-      var row = UI.el('div', 'modal-actions');
-      var ok = UI.el('button', 'btn primary', '开始冒险');
-      ok.type = 'button';
-      ok.addEventListener('click', function () {
-        meta.tutorialDone = true;
-        saveMetaSafe();
-        UI.closeModal();
-      });
-      row.appendChild(ok);
-      wrap.appendChild(row);
-      UI.openModal(wrap, { title: '欢迎来到 ' + D.GAME_NAME, wide: true });
+    function openHelpModal() {
+      openHelpPage(0);
     }
 
     // —— 顶部按钮 ——
@@ -1658,6 +1792,8 @@
     if (global.ResizeObserver) {
       var ro = new global.ResizeObserver(function () { if (rafId) renderer.resize(); });
       ro.observe(canvas);
+      var boardWrapEl = document.getElementById('board-wrap');
+      if (boardWrapEl) ro.observe(boardWrapEl);
     }
 
     // debug 键入
@@ -1687,39 +1823,152 @@
       }
     });
 
-    // —— 铲子拖拽 ——
+    // —— 拖拽：铲子 / 兵种卡 / 能量豆 ——
     document.addEventListener('pointerdown', function (e) {
       if (!e.target || !e.target.closest) return;
-      if (!e.target.closest('.shop-item.shovel')) return;
-      if (!state || !ui || !shopOpen()) return;
-      shovelProbe = { x: e.clientX, y: e.clientY };
+      if (!state || !ui) return;
+      var shovelEl = e.target.closest('.item-tile.shovel');
+      if (shovelEl) {
+        if (shopOpen()) shovelProbe = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      var tileEl = e.target.closest('.species-tile[data-kind]');
+      if (tileEl) {
+        tilePress = { kind: tileEl.dataset.kind, x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (e.target.closest('.bean')) {
+        beanPress = { x: e.clientX, y: e.clientY };
+      }
     });
 
     document.addEventListener('pointermove', function (e) {
-      if (!shovelProbe || !ui || ui.dragShovel) return;
-      if (Math.abs(e.clientX - shovelProbe.x) + Math.abs(e.clientY - shovelProbe.y) < 10) return;
-      ui.dragShovel = true;
-      clearSelection();
-      updateCursorGhost();
+      if (!ui) return;
+      if (shovelProbe && !ui.dragShovel) {
+        if (Math.abs(e.clientX - shovelProbe.x) + Math.abs(e.clientY - shovelProbe.y) >= 10) {
+          ui.dragShovel = true;
+          clearSelection();
+          updateCursorGhost();
+        }
+      }
+      if (tilePress && !ui.dragKind && state) {
+        var dx = e.clientX - tilePress.x;
+        var dy = e.clientY - tilePress.y;
+        if (dx * dx + dy * dy > 144) {
+          var kind = tilePress.kind;
+          if (kind !== KIND.KING && shopOpen() && ui.mode !== 'POTION_KIND' &&
+              (ui.mode === 'IDLE' || ui.mode === 'PLACE_PLANT')) {
+            if (countOnBoard(kind) >= D.PLANTS[kind].maxCount) {
+              sfx('error');
+              setMessage(UI.kindLabel(kind) + ' 已达场上数量上限。', 'warn');
+              tilePress = null;
+              return;
+            }
+            ui.dragKind = { kind: kind };
+            ui.mode = 'IDLE';
+            ui.pendingKind = null;
+            ui.placeHints = [];
+            ui.energyConfirmKind = null;
+            clearSelection();
+            lastPointer.x = e.clientX;
+            lastPointer.y = e.clientY;
+            sfx('click');
+            setMessage('拖动【' + UI.kindLabel(kind) + '】到棋盘绿格种下（' + D.PLANTS[kind].cost + ' 金）。', 'info');
+            refreshAll();
+          } else {
+            tilePress = null;
+          }
+        }
+      }
+      if (beanPress && !ui.dragBean && state) {
+        var bdx = e.clientX - beanPress.x;
+        var bdy = e.clientY - beanPress.y;
+        if (bdx * bdx + bdy * bdy > 144) {
+          if (state.phase === PHASE.PLACEMENT && state.preChoice === null) {
+            ui.dragBean = true;
+            lastPointer.x = e.clientX;
+            lastPointer.y = e.clientY;
+            sfx('click2');
+            setMessage('能量豆：拖到兵种卡 = 升级能量，拖到棋盘 = 调整站位。', 'info');
+            updateCursorGhost();
+          } else {
+            beanPress = null;
+          }
+        }
+      }
     });
 
     document.addEventListener('pointerup', function (e) {
-      if (!shovelProbe) return;
-      shovelProbe = null;
-      if (!ui || !ui.dragShovel) return;
-      ui.dragShovel = false;
-      lastShovelDragAt = nowMs();
-      updateCursorGhost();
-      if (!state || ui.locked || ui.transitioning || UI.isModalOpen() || replay.isActive()) return;
-      var sq = cellAtClientPoint(e.clientX, e.clientY);
-      if (sq) tryShovel(sq);
+      if (shovelProbe) {
+        shovelProbe = null;
+        if (ui && ui.dragShovel) {
+          ui.dragShovel = false;
+          lastShovelDragAt = nowMs();
+          updateCursorGhost();
+          if (!state || ui.locked || ui.transitioning || UI.isModalOpen() || replay.isActive()) return;
+          var sqShovel = cellAtClientPoint(e.clientX, e.clientY);
+          if (sqShovel) tryShovel(sqShovel);
+        }
+      }
+
+      var tp = tilePress;
+      tilePress = null;
+      if (tp && state && ui) {
+        if (ui.dragKind) {
+          var dk = ui.dragKind;
+          ui.dragKind = null;
+          updateCursorGhost();
+          if (!ui.locked && !ui.transitioning && !UI.isModalOpen() && !replay.isActive()) {
+            var sqDrop = cellAtClientPoint(e.clientX, e.clientY);
+            if (sqDrop) dropPlantAt(dk.kind, sqDrop);
+            else {
+              setMessage('已取消拖动。', 'info');
+              refreshAll();
+            }
+          }
+        } else if (!ui.locked && !ui.transitioning && !UI.isModalOpen() && !replay.isActive()) {
+          onSpeciesTap(tp.kind);
+        }
+      }
+
+      var bp = beanPress;
+      beanPress = null;
+      if (bp && state && ui) {
+        if (ui.dragBean) {
+          ui.dragBean = false;
+          updateCursorGhost();
+          if (!ui.locked && !ui.transitioning && !UI.isModalOpen() && !replay.isActive()) {
+            var el = document.elementFromPoint(e.clientX, e.clientY);
+            var tileTarget = el && el.closest ? el.closest('.species-tile[data-kind]') : null;
+            var sqBean = cellAtClientPoint(e.clientX, e.clientY);
+            if (tileTarget) beanToSpecies(tileTarget.dataset.kind);
+            else if (sqBean) beanToBoard();
+            else setMessage('已取消能量豆。', 'info');
+          }
+        } else if (state.phase === PHASE.PLACEMENT && state.preChoice === null) {
+          setMessage('能量豆只能拖动：拖到兵种卡 = 升级能量，拖到棋盘 = 调整站位。', 'info');
+        }
+      }
     });
 
     document.addEventListener('pointercancel', function () {
       shovelProbe = null;
-      if (ui && ui.dragShovel) {
+      tilePress = null;
+      beanPress = null;
+      if (!ui) return;
+      if (ui.dragShovel) {
         ui.dragShovel = false;
         updateCursorGhost();
+      }
+      if (ui.dragKind) {
+        ui.dragKind = null;
+        updateCursorGhost();
+        refreshAll();
+      }
+      if (ui.dragBean) {
+        ui.dragBean = false;
+        updateCursorGhost();
+        refreshAll();
       }
     });
 

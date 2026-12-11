@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>植物大战僵尸国际象棋版</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -38,7 +38,7 @@
         <div class="title-menu">
           <button id="btn-mode-20day" class="btn title-btn" type="button">20 天模式</button>
           <button id="btn-mode-endless" class="btn title-btn" type="button">无尽模式<span class="btn-tag">敬请期待</span></button>
-          <button id="btn-title-help" class="btn title-btn sub" type="button">玩法说明</button>
+          <button id="btn-title-help" class="btn title-btn sub" type="button">玩法教程</button>
         </div>
         <p class="title-progress" id="title-progress">最高到达：第 1 天</p>
       </div>
@@ -72,20 +72,16 @@
       </div>
     </section>
 
-    <!-- 战斗 -->
+    <!-- 战斗（竖屏固定布局：棋盘 → 能量豆 → 兵种 → 道具） -->
     <section id="screen-battle" class="screen">
       <header class="battle-top">
-        <div class="battle-top-left">
-          <span class="battle-title-bar">第一章 · 白天 · 前院草坪</span>
-          <div class="battle-hud" id="battle-hud"></div>
-        </div>
+        <div class="battle-hud" id="battle-hud"></div>
         <div class="battle-top-right">
+          <button id="btn-battle-help" class="btn icon-btn" type="button">教程</button>
           <button id="btn-battle-sound" class="btn icon-btn" type="button">音效：开</button>
-          <button id="btn-battle-help" class="btn icon-btn" type="button">说明</button>
           <button id="btn-battle-menu" class="btn icon-btn" type="button">菜单</button>
         </div>
       </header>
-      <div class="species-bar" id="species-bar"></div>
       <div class="battle-main">
         <div class="board-col">
           <div class="board-wrap" id="board-wrap">
@@ -93,7 +89,12 @@
           </div>
           <div class="battle-message" id="battle-message">准备开始…</div>
         </div>
-        <aside class="battle-side" id="battle-panel"></aside>
+        <div class="battle-bottom">
+          <div class="bean-slot hidden" id="bean-slot"></div>
+          <div class="species-bar" id="species-bar"></div>
+          <div class="item-bar" id="item-bar"></div>
+          <div class="action-strip hidden" id="battle-panel"></div>
+        </div>
       </div>
     </section>
 
