@@ -133,7 +133,10 @@ test('未满级不可移动；4 级兵可直进至行 5-8', () => {
   const pawn = put(s, K.PAWN, 2, 2);
   assert.strictEqual(R.playerLegalMoves(pawn, s.board, 3).length, 0);
   const moves = R.playerLegalMoves(pawn, s.board, 4);
-  assert.deepStrictEqual(moves, [{ row: 3, col: 2 }]);
+  assert.deepStrictEqual(moves, [{ row: 3, col: 2 }, { row: 4, col: 2 }]);
+  put(s, K.ZOMBIE_PAWN, 3, 2);
+  assert.deepStrictEqual(R.playerLegalMoves(pawn, s.board, 4), []);
+  B.setCell(s.board, 3, 2, null);
   pawn.row = 5;
   s.board[2][2] = null;
   B.setCell(s.board, 5, 2, pawn);

@@ -68,6 +68,8 @@
     var beanPress = null;
     var itemProbe = null;
     var lastTapInfo = null;
+    var lastBarrageTap = 0;
+    var goldDisplay = null;
 
     function chapterOf() { return state && state.chapter === 2 ? 2 : 1; }
     function plantHpAt(kind, level) { return D.plantLevelStats(chapterOf(), kind, level || 1).hp; }
@@ -86,9 +88,8 @@
       return maxTargetsOf(kind, level) <= 1;
     }
     function canMoveAtMaxLevel(kind, level) {
-      if (chapterOf() !== 2) return kind !== KIND.QUEEN;
-      if (kind === KIND.QUEEN) return level >= 3;
-      if (kind === KIND.KNIGHT) return false;
+      if (kind === KIND.KNIGHT) return level >= 2;
+      if (kind === KIND.QUEEN) return level >= (chapterOf() === 2 ? 3 : 2);
       return level >= 4;
     }
     function applyChapterTheme() {
@@ -192,6 +193,16 @@
       return state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN;
     }
 
+    function activeChain() {
+      return state ? PROG.getKnightChain(state) : null;
+    }
+
+    function isChainKnight(piece) {
+      var chain = activeChain();
+      return !!chain && !!piece && piece.row === chain.row && piece.col === chain.col &&
+        piece.kind === KIND.KNIGHT && piece.owner === D.OWNER.PLANT;
+    }
+
     // —— 跟随鼠标的虚影 ——
     function computeCellGhost() {
       if (!state || !ui || ui.locked || ui.transitioning || replay.isActive()) return null;
@@ -234,7 +245,7 @@
       return null;
     }
 
-    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚', STEEL_ARM: '⛨' };
+    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚', STEEL_ARM: '⛨', QUEEN_BARRAGE: '✹' };
 
     function cursorGhostGlyph() {
       if (!state || !ui) return null;
@@ -247,6 +258,7 @@
         if (ui.dragItem.id === 'SUPER_POTION') return '✚';
         if (ui.dragItem.id === 'CART_X8') return '☄☄';
         if (ui.dragItem.id === 'STEEL_ARM') return '⛨';
+        if (ui.dragItem.id === 'QUEEN_BARRAGE') return '✹';
         return '☄';
       }
       if (ui.dragKind) return D.GLYPH[ui.dragKind.kind];
@@ -500,9 +512,11 @@
       var seen = {};
       var out = [];
       var chapter = chapterOf();
+      var chain = activeChain();
       B.listPieces(state.board).forEach(function (p) {
         if (p.owner !== D.OWNER.PLANT) return;
         if (p.kind === KIND.KING && chapter !== 2) return;
+        if (chain && (p.row !== chain.row || p.col !== chain.col)) return;
         var lvl = state.species.level[p.kind];
         R.playerAttackTargets(p, state.board, lvl, chapter).forEach(function (t) {
           var key = t.row + ',' + t.col;
@@ -526,7 +540,7 @@
         node.appendChild(UI.el('span', 'hud-value', String(value)));
         return node;
       }
-      hudEl.appendChild(chip('金币', state.gold, 'gold'));
+      hudEl.appendChild(chip('金币', goldDisplay ? goldDisplay.value : state.gold, 'gold'));
       hudEl.appendChild(chip('天', state.level + '/' + D.totalLevels(chapterOf())));
       hudEl.appendChild(chip('僵尸', PROG.countZombies(state.board)));
       if (chapterOf() === 2 && state.level === 20) {
@@ -796,6 +810,33 @@
         itemBar.appendChild(btn);
         return btn;
       }
+      function addGreedyEyeTile(items) {
+        var owned = !!state.ownedItems.GREEDY_EYE;
+        var spec = items.GREEDY_EYE;
+        addTile('◎', '贪婪之瞳', owned ? '已激活' : spec.cost, {
+          cls: owned ? 'passive' : '',
+          armed: owned,
+          disabled: owned || state.gold < spec.cost,
+          onClick: function () { buyItemClick('GREEDY_EYE'); }
+        });
+      }
+      function addTimeBombTile(items) {
+        var armed = !!(state.chapterState && state.chapterState.timeBombArmed);
+        var spec = items.TIME_BOMB;
+        addTile('◷', '时空爆弹', armed ? '已启动' : spec.cost, {
+          armed: armed,
+          disabled: armed || state.gold < spec.cost,
+          onClick: function () { buyItemClick('TIME_BOMB'); }
+        });
+      }
+      function addQueenBarrageTile(items) {
+        var st = queenBarrageStatus();
+        addTile('✹', '后·弹幕', st.hint, {
+          item: 'QUEEN_BARRAGE',
+          disabled: !st.ready,
+          onClick: onQueenBarrageTap
+        });
+      }
       if (chapter === 2) {
         var items = D.itemsForChapter(2);
         var shovel = SH.activeShovel(state);
@@ -874,6 +915,9 @@
           disabled: state.gold < x8Price,
           onClick: onCartX8Tap
         });
+        addGreedyEyeTile(items);
+        addTimeBombTile(items);
+        addQueenBarrageTile(items);
         return;
       }
 
@@ -918,10 +962,137 @@
         armShovelMode();
       });
       itemBar.appendChild(shovelBtn);
+      addGreedyEyeTile(items1);
+      addTimeBombTile(items1);
+      addQueenBarrageTile(items1);
     }
 
-    function onGainerTap(itemId) {
+    function findQueenPiece() {
+      var found = null;
+      B.listPieces(state.board).forEach(function (p) {
+        if (!found && p.owner === D.OWNER.PLANT && p.kind === KIND.QUEEN) found = p;
+      });
+      return found;
+    }
+
+    function queenBarrageStatus() {
+      var price = D.itemSpec(chapterOf(), 'QUEEN_BARRAGE').cost;
+      var queen = findQueenPiece();
+      if (!queen) return { queen: null, level: 0, ready: false, price: price, hint: '无后' };
+      var level = state.species.level[KIND.QUEEN];
+      if (level < D.QUEEN_BARRAGE_MIN_LEVEL) {
+        return { queen: queen, level: level, ready: false, price: price, hint: '需Lv2' };
+      }
+      if (state.phase !== PHASE.PLAYER_TURN) {
+        return { queen: queen, level: level, ready: false, price: price, hint: '等开战' };
+      }
+      if (state.playerActed) {
+        return { queen: queen, level: level, ready: false, price: price, hint: '已行动' };
+      }
+      if (activeChain()) {
+        return { queen: queen, level: level, ready: false, price: price, hint: '连击中' };
+      }
+      if (!R.queenBarrageTargets(queen, state.board).length) {
+        return { queen: queen, level: level, ready: false, price: price, hint: '无目标' };
+      }
+      if (state.gold < price) {
+        return { queen: queen, level: level, ready: false, price: price, hint: String(price) };
+      }
+      return { queen: queen, level: level, ready: true, price: price, hint: String(price) };
+    }
+
+    function onQueenBarrageTap() {
       if (!shopOpen()) return;
+      var st = queenBarrageStatus();
+      if (!st.ready) {
+        sfx('error');
+        setMessage(st.queen ? '后·弹幕暂不可用（' + st.hint + '）：需要 Lv2+ 的后、你的回合、且场上有目标。' :
+          '场上没有后，无法发动弹幕。', 'warn');
+        refreshAll();
+        return;
+      }
+      var t = nowMs();
+      if (t - lastBarrageTap < 420) {
+        lastBarrageTap = 0;
+        fireQueenBarrage();
+        return;
+      }
+      lastBarrageTap = t;
+      sfx('click');
+      setMessage('后·弹幕（' + st.price + ' 金币，消耗本回合行动）：再点一次发动，或把道具拖到场上的后身上。', 'warn');
+      setTimeout(function () {
+        if (nowMs() - lastBarrageTap >= 400) lastBarrageTap = 0;
+      }, 450);
+    }
+
+    function fireQueenBarrage() {
+      if (!state || !ui || !shopOpen()) return;
+      var st = queenBarrageStatus();
+      if (!st.ready) {
+        sfx('error');
+        setMessage('后·弹幕暂不可用（' + st.hint + '）。', 'warn');
+        refreshAll();
+        return;
+      }
+      var res;
+      try {
+        res = PROG.queenBarrageAction(state);
+      } catch (err) {
+        sfx('error');
+        setMessage(UI.reasonText(err), 'error');
+        refreshAll();
+        return;
+      }
+      cancelModeSilent();
+      var from = res.queen;
+      var hits = [];
+      (res.events || []).forEach(function (ev) {
+        if (ev.type === 'barrage') {
+          hits = ev.hits || [];
+          hits.forEach(function (hit) {
+            pushFx({ type: 'beam', from: from, to: { row: hit.row, col: hit.col }, color: '#f3a6ff' });
+            pushFx({ type: 'ring', row: hit.row, col: hit.col, color: '#d982ff' });
+            pushFx({ type: 'float', row: hit.row, col: hit.col, text: '-' + fmtHp(hit.damage), color: '#f0c8ff' });
+          });
+        }
+      });
+      sfx('volley');
+      if (res.killed.length) {
+        pushFx({ type: 'shake' });
+        setTimeout(function () { sfx('die'); }, 80);
+      }
+      var msg = '【后】八方向弹幕，命中 ' + hits.length + ' 个目标（-' + fmtHp(D.plantLevelStats(chapterOf(), KIND.QUEEN, st.level).attack) + '）';
+      if (res.killed.length) msg += ' · 击杀 ' + res.killed.length;
+      if (res.bossTransform) {
+        msg += ' · 船长变身！';
+        (res.bossTransform.spawned || []).forEach(function (sp) {
+          pushFx({ type: 'ring', row: sp.row, col: sp.col, color: '#ff7a4d' });
+        });
+        sfx('summon');
+      }
+      var greedy = collectGreedyRewards(res.greedyRewards, res.bossTransform);
+      var greedySum = greedy.reduce(function (s, r) { return s + r.gold; }, 0);
+      if (greedySum > 0) msg += ' · 贪婪金币 +' + greedySum;
+      clearSelection();
+      setMessage(msg, res.killed.length ? 'warn' : 'success');
+      refreshAll();
+      if (greedy.length) playGreedyCoins(greedy);
+      if (res.ended) { handleWaveCleared(); return; }
+      if (res.timePaused) {
+        setMessage(msg + ' · 时空爆弹：僵尸时间暂停，你可以再行动一次。', 'success');
+        refreshAll();
+        return;
+      }
+      ui.locked = true;
+      var token = actionToken;
+      setTimeout(function () {
+        if (token !== actionToken) return;
+        ui.locked = false;
+        runZombiePhase();
+      }, 360);
+    }
+
+    function onGainerTap(itemId) {      if (!shopOpen()) return;
       var chapter = chapterOf();
       var limit = chapter === 2 ? D.CH2_ECONOMY.GOLD_GAINER_TOTAL_MAX : D.ECONOMY.GOLD_GAINER_TOTAL_MAX;
       if (SH.goldGainerCount(state) >= limit) {
@@ -944,6 +1115,93 @@
       }
       ui.gainerArmed = null;
       buyItemClick(itemId);
+    }
+
+    function collectGreedyRewards(base, bossTransform) {
+      var out = (base || []).filter(Boolean).slice();
+      if (bossTransform && bossTransform.trapEvent && bossTransform.trapEvent.greedyReward) {
+        out.push(bossTransform.trapEvent.greedyReward);
+      }
+      return out;
+    }
+
+    function collectGreedyFromEvents(events) {
+      var out = [];
+      var seen = [];
+      function walk(value, depth) {
+        if (!value || depth > 6) return;
+        if (Array.isArray(value)) {
+          value.forEach(function (v) { walk(v, depth + 1); });
+          return;
+        }
+        if (typeof value !== 'object') return;
+        if (value.greedyReward && typeof value.greedyReward.gold === 'number' &&
+            seen.indexOf(value.greedyReward) < 0) {
+          seen.push(value.greedyReward);
+          out.push(value.greedyReward);
+        }
+        if (value.trapEvent) walk(value.trapEvent, depth + 1);
+        if (value.transformEvent) walk(value.transformEvent, depth + 1);
+        if (value.bossTransform) walk(value.bossTransform, depth + 1);
+      }
+      walk(events, 0);
+      return out;
+    }
+
+    function applyGoldDisplay() {
+      if (!hudEl || !state) return;
+      var valueEl = hudEl.querySelector('.hud-chip.gold .hud-value');
+      if (valueEl) valueEl.textContent = String(goldDisplay ? goldDisplay.value : state.gold);
+    }
+
+    function playGreedyCoins(rewards) {
+      if (!state || !rewards || !rewards.length || !canvas || !hudEl) return;
+      var total = rewards.reduce(function (s, r) { return s + (r.gold || 0); }, 0);
+      if (total <= 0) return;
+      if (!goldDisplay) goldDisplay = { value: state.gold - total };
+      applyGoldDisplay();
+      var goldChip = hudEl.querySelector('.hud-chip.gold .hud-value');
+      var targetRect = goldChip ? goldChip.getBoundingClientRect() : null;
+      var targetX = targetRect ? targetRect.left + targetRect.width / 2 : global.innerWidth - 60;
+      var targetY = targetRect ? targetRect.top + targetRect.height / 2 : 24;
+      var canvasRect = canvas.getBoundingClientRect();
+      rewards.forEach(function (reward, i) {
+        var at = renderer.center(reward.row, reward.col);
+        var startX = canvasRect.left + at.x;
+        var startY = canvasRect.top + at.y;
+        var size = Math.max(20, Math.min(54, 18 + Math.round(Math.log2(reward.gold + 1) * 4)));
+        var el = document.createElement('div');
+        el.className = 'greedy-coin';
+        el.textContent = '¤';
+        el.style.left = startX + 'px';
+        el.style.top = startY + 'px';
+        el.style.width = size + 'px';
+        el.style.height = size + 'px';
+        el.style.fontSize = Math.round(size * 0.52) + 'px';
+        document.body.appendChild(el);
+        setTimeout(function () {
+          requestAnimationFrame(function () {
+            el.style.left = targetX + 'px';
+            el.style.top = targetY + 'px';
+            el.style.width = '14px';
+            el.style.height = '14px';
+            el.style.opacity = '0.4';
+          });
+          setTimeout(function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+            if (!goldDisplay) return;
+            goldDisplay.value = Math.min(state.gold, goldDisplay.value + reward.gold);
+            applyGoldDisplay();
+            sfx('coin');
+          }, 650);
+        }, i * 110);
+      });
+      setTimeout(function () {
+        if (!goldDisplay) return;
+        goldDisplay.value = state.gold;
+        applyGoldDisplay();
+        setTimeout(function () { goldDisplay = null; }, 100);
+      }, rewards.length * 110 + 780);
     }
 
     function buyTrap() {
@@ -1102,8 +1360,14 @@
       }
 
       if (state.phase === PHASE.PLAYER_TURN && ui.mode === 'IDLE' && !ui.selected && king) {
-        var skipRow = stripRow('每回合 1 株植物行动 · 双击僵尸自动攻击');
-        skipRow.appendChild(stripBtn('跳过行动', doSkipAction, { primary: true, cls: 'skip-action' }));
+        var chainNow = activeChain();
+        var skipRow = stripRow(chainNow
+          ? '践踏连击：只能用这匹马继续攻击（商店仍可用）'
+          : '每回合 1 株植物行动 · 双击僵尸自动攻击');
+        skipRow.appendChild(stripBtn(chainNow ? '结束连击' : '跳过行动', doSkipAction, {
+          primary: true,
+          cls: 'skip-action'
+        }));
         panelEl.appendChild(skipRow);
       }
 
@@ -1187,7 +1451,9 @@
       var fighter = plantPiece && (piece.kind !== KIND.KING || chapterOf() === 2);
       var layoutDrag = state.phase === PHASE.PLACEMENT && state.preChoice === PRE.LAYOUT && plantPiece;
       var strikeDrag = state.phase === PHASE.PLACEMENT && state.preChoice === null && fighter && ui.mode === 'IDLE';
-      var actionDrag = state.phase === PHASE.PLAYER_TURN && fighter && !state.playerActed && ui.mode === 'IDLE';
+      var actionChainOk = !activeChain() || isChainKnight(piece);
+      var actionDrag = state.phase === PHASE.PLAYER_TURN && fighter && !state.playerActed &&
+        ui.mode === 'IDLE' && actionChainOk;
       canvasPress = {
         sq: sq, x0: e.clientX, y0: e.clientY, moved: false,
         couldDrag: layoutDrag || strikeDrag || actionDrag,
@@ -1370,9 +1636,11 @@
       if (ui.mode !== 'IDLE' || ui.selected) return false;
       var best = null;
       var chapter = chapterOf();
+      var chain = activeChain();
       B.listPieces(state.board).forEach(function (p) {
         if (p.owner !== D.OWNER.PLANT) return;
         if (p.kind === KIND.KING && chapter !== 2) return;
+        if (chain && (p.row !== chain.row || p.col !== chain.col)) return;
         var lvl = state.species.level[p.kind];
         var targets = R.playerAttackTargets(p, state.board, lvl, chapter);
         if (!inList(targets, sq)) return;
@@ -1582,12 +1850,20 @@
     function selectPlant(piece) {
       var level = state.species.level[piece.kind];
       var chapter = chapterOf();
+      var chain = activeChain();
+      if (chain && !isChainKnight(piece)) {
+        sfx('error');
+        setMessage('践踏连击期间只能操控这匹马：继续攻击，或点「结束连击」交出回合。', 'warn');
+        refreshAll();
+        return;
+      }
       ui.selected = { row: piece.row, col: piece.col };
       ui.picked = [];
       ui.attackTargets = R.playerAttackTargets(piece, state.board, level, chapter);
-      ui.moveHints = R.playerLegalMoves(piece, state.board, level, chapter);
+      ui.moveHints = chain ? [] : R.playerLegalMoves(piece, state.board, level, chapter);
       sfx('click2');
       var bits = ['【' + UI.kindLabel(piece.kind) + '】Lv' + level];
+      if (chain) bits.push('践踏连击：只能继续攻击，商店可用，结束连击则交出回合');
       if (ui.attackTargets.length) bits.push('红格攻击');
       if (ui.moveHints.length) bits.push('蓝点移动');
       if (chapter === 2 && piece.kind === KIND.BISHOP && level >= 3) bits.push('可点「四向齐射」');
@@ -1618,6 +1894,11 @@
       }
       refreshAll();
       if (res.ended) { handleWaveCleared(); return; }
+      if (res.timePaused) {
+        setMessage('时空爆弹：僵尸时间暂停，你可以再行动一次。', 'success');
+        refreshAll();
+        return;
+      }
       runZombiePhase();
     }
 
@@ -1683,6 +1964,11 @@
       setMessage('升变完成：' + UI.kindLabel(res.piece.kind) + ' 落于 ' + B.toAlgebraic(dest.row, dest.col) + '。', 'success');
       refreshAll();
       if (res.ended) { handleWaveCleared(); return; }
+      if (res.timePaused) {
+        setMessage('时空爆弹：僵尸时间暂停，你可以再行动一次。', 'success');
+        refreshAll();
+        return;
+      }
       runZombiePhase();
     }
 
@@ -1747,16 +2033,31 @@
       var hadCharge = false;
       var hadExecute = false;
       var hadVolley = volley;
+      var hadTrample = false;
+      var displayDmg = dmg;
       var animMs = 0;
       var hasChargeEvent = (res.events || []).some(function (ev) { return ev.type === 'charge'; });
       (res.events || []).forEach(function (ev) {
         if (ev.type === 'impact') {
+          if (ev.damage > 0) displayDmg = ev.damage;
           if (chapter !== 2) pushFx({ type: 'beam', from: atkPos, to: ev.at, color: '#ffe558' });
           // 冲锋命中特效跟随车的位置延迟播放，避免在起步瞬间全部弹出
           if (!hasChargeEvent) {
             pushFx({ type: 'ring', row: ev.at.row, col: ev.at.col, color: '#ffb84d' });
             pushFx({ type: 'float', row: ev.at.row, col: ev.at.col, text: '-' + fmtHp(ev.damage), color: '#ffd166' });
           }
+        } else if (ev.type === 'trample') {
+          hadTrample = true;
+          pushFx({
+            type: 'move',
+            piece: motionPiece(attacker),
+            path: [ev.from, ev.to],
+            dur: 260,
+            hideId: attacker.id
+          });
+          animMs = Math.max(animMs, 300);
+          pushFx({ type: 'ring', row: ev.to.row, col: ev.to.col, color: '#ffcf4d', delay: 140 });
+          pushFx({ type: 'float', row: ev.to.row, col: ev.to.col, text: '践踏他们！', color: '#ffe27a', delay: 120 });
         } else if (ev.type === 'beam') {
           pushFx({ type: 'beam', from: ev.from, to: ev.to, color: ev.mode === 'volley' ? '#ffb5ff' : '#ffe558' });
         } else if (ev.type === 'knockback') {
@@ -1853,14 +2154,16 @@
         return ev.type === 'impact' || ev.type === 'execute';
       }).length;
       var msg;
-      if (hadVolley) msg = '【象】四向齐射，命中 ' + hitCount + ' 个目标（-' + fmtHp(dmg) + '）';
+      if (hadVolley) msg = '【象】四向齐射，命中 ' + hitCount + ' 个目标（-' + fmtHp(displayDmg) + '）';
       else if (hadCharge) msg = '【车】冲锋，横扫路径上的僵尸';
       else if (hadExecute) msg = '【后】处决正前方两格目标';
-      else if (chapter === 2 && attacker.kind === KIND.BISHOP) msg = '【象】射线穿透（-' + fmtHp(dmg) + '）';
-      else msg = '【' + UI.kindLabel(attacker.kind) + '】攻击 ' + targets.length + ' 个目标（-' + fmtHp(dmg) + '）';
+      else if (chapter === 2 && attacker.kind === KIND.BISHOP) msg = '【象】射线穿透（-' + fmtHp(displayDmg) + '）';
+      else msg = '【' + UI.kindLabel(attacker.kind) + '】攻击 ' + targets.length + ' 个目标（-' + fmtHp(displayDmg) + '）';
       if (res.killed.length) msg += ' · 击杀 ' + res.killed.length;
       if (res.knocked.length) msg += ' · 击退 ' + res.knocked.length;
       if (res.lost.length) msg += ' · 反冲坠海 ' + res.lost.length;
+      if (hadTrample) msg += ' · 践踏他们！';
+      if (res.extraTurn) msg += ' · 获得额外回合';
       if (res.bossTransform) {
         msg += ' · 船长变身！';
         (res.bossTransform.spawned || []).forEach(function (sp) {
@@ -1868,24 +2171,57 @@
         });
         sfx('summon');
       }
+      var greedy = collectGreedyRewards(res.greedyRewards, res.bossTransform);
+      var greedySum = greedy.reduce(function (s, r) { return s + r.gold; }, 0);
+      if (greedySum > 0) msg += ' · 贪婪金币 +' + greedySum;
       setMessage(msg, res.killed.length ? 'warn' : 'success');
       clearSelection();
-      if (animMs > 0 && !res.ended) ui.locked = true;
-      refreshAll();
-      if (res.ended) { handleWaveCleared(); return; }
+      var coinsPlayed = false;
+      function playCoinsOnce() {
+        if (coinsPlayed) return;
+        coinsPlayed = true;
+        if (greedy.length) playGreedyCoins(greedy);
+      }
+      if (res.ended) {
+        refreshAll();
+        playCoinsOnce();
+        handleWaveCleared();
+        return;
+      }
+      function conclude() {
+        if (res.extraTurn) {
+          ui.locked = false;
+          setMessage(msg + ' · 践踏连击：你可以继续用这匹马攻击，或点「结束连击」交出回合。', 'success');
+          refreshAll();
+          return;
+        }
+        if (res.timePaused) {
+          ui.locked = false;
+          setMessage(msg + ' · 时空爆弹：僵尸时间暂停，你可以再行动一次。', 'success');
+          refreshAll();
+          return;
+        }
+        runZombiePhase();
+      }
       if (animMs > 0) {
+        ui.locked = true;
         var token = actionToken;
+        refreshAll();
+        playCoinsOnce();
         setTimeout(function () {
           if (token !== actionToken) return;
-          runZombiePhase();
+          conclude();
         }, Math.min(1350, animMs + 80));
         return;
       }
-      runZombiePhase();
+      refreshAll();
+      playCoinsOnce();
+      conclude();
     }
 
     function doSkipAction() {
       if (!state || state.phase !== PHASE.PLAYER_TURN || ui.locked) return;
+      var hadChain = !!activeChain();
       var res;
       try {
         res = PROG.playerSkipAction(state);
@@ -1896,9 +2232,14 @@
       }
       clearSelection();
       sfx('click2');
-      setMessage('你选择跳过本回合行动。', 'info');
+      setMessage(hadChain ? '你结束了践踏连击，交出本回合。' : '你选择跳过本回合行动。', 'info');
       refreshAll();
       if (res.ended) { handleWaveCleared(); return; }
+      if (res.timePaused) {
+        setMessage('时空爆弹：僵尸时间暂停，你可以再行动一次。', 'success');
+        refreshAll();
+        return;
+      }
       runZombiePhase();
     }
 
@@ -1916,6 +2257,7 @@
         refreshAll();
         return;
       }
+      var greedy = collectGreedyFromEvents(out.events);
       ui.locked = true;
       ui.hover = null;
       ui.cartCol = 0;
@@ -1937,11 +2279,13 @@
         }
         if (state.phase === PHASE.WON) {
           refreshAll();
+          if (greedy.length) playGreedyCoins(greedy);
           handleWaveCleared();
           return;
         }
         setMessage('僵尸行动结束，回到你的回合。', 'info');
         refreshAll();
+        if (greedy.length) playGreedyCoins(greedy);
         // 不在波中每个回合覆盖存档：若残局已必败，重载后会困死在同一个回合。
         // 存档点保留在每波开始（三选一/开局）与章节返回时。
       });
@@ -2260,6 +2604,7 @@
       if (id === 'SUPER_POTION') setMessage('药水：拖到兵种卡上，使其瞬间满级。', 'info');
       else if (id === 'CART') setMessage('推车：拖到棋盘某一列，清除该列僵尸。', 'info');
       else if (id === 'STEEL_ARM') setMessage('钢铁之臂：拖到一个植物上装备（王/后不可装备）。', 'info');
+      else if (id === 'QUEEN_BARRAGE') setMessage('后·弹幕：拖到场上的后身上，向八个方向发射穿透弹幕。', 'info');
       else setMessage('推车×8：拖到棋盘任意处，清空全屏僵尸！', 'info');
       refreshAll();
     }
@@ -2281,6 +2626,17 @@
       }
       var sq = cellAtClientPoint(x, y);
       if (!sq) { setMessage('已取消。', 'info'); refreshAll(); return; }
+      if (id === 'QUEEN_BARRAGE') {
+        var queen = B.getCell(state.board, sq.row, sq.col);
+        if (!queen || queen.owner !== D.OWNER.PLANT || queen.kind !== KIND.QUEEN) {
+          sfx('error');
+          setMessage('后·弹幕需要拖到场上的后身上才能发动。', 'warn');
+          refreshAll();
+          return;
+        }
+        fireQueenBarrage();
+        return;
+      }
       if (id === 'CART') { buyCartColumn(sq.col); return; }
       if (id === 'CART_X8') { buyItemClick('CART_X8'); return; }
       if (id === 'STEEL_ARM') { trySteelArm(sq); return; }
@@ -2306,6 +2662,25 @@
       }
     }
 
+    function endChainIfShoveled(chainBefore, piece, row, col) {
+      if (!chainBefore || chainBefore.row !== row || chainBefore.col !== col) return null;
+      if (!piece || piece.kind !== KIND.KNIGHT) return null;
+      return PROG.endKnightChainByRemoval(state);
+    }
+
+    function afterChainRemoval(fin, msg) {
+      if (!fin) return false;
+      if (fin.ended) { handleWaveCleared(); return true; }
+      if (fin.timePaused) {
+        setMessage(msg + ' 时空爆弹：僵尸时间暂停，你可以再行动一次。', 'success');
+        refreshAll();
+        return true;
+      }
+      setMessage(msg + ' 践踏连击结束，僵尸开始行动。', 'warn');
+      runZombiePhase();
+      return true;
+    }
+
     function tryShovel(sq) {
       var piece = B.getCell(state.board, sq.row, sq.col);
       if (!state) return;
@@ -2320,6 +2695,7 @@
               '，剩余强杀 ' + killed.goldKills + ' 次。', 'success');
             var ended = PROG.checkEndOfLevel(state);
             refreshAll();
+            if (killed.greedyReward) playGreedyCoins([killed.greedyReward]);
             if (ended && state.phase === PHASE.WON) handleWaveCleared();
           } catch (err) {
             sfx('error');
@@ -2328,17 +2704,21 @@
           return;
         }
         try {
+          var chainBefore = PROG.getKnightChain(state);
           var res = SH.useShovelOnPlant(state, sq.row, sq.col);
+          var chainFin = endChainIfShoveled(chainBefore, res.piece, sq.row, sq.col);
           sfx('buy');
           pushFx({ type: 'ring', row: sq.row, col: sq.col, color: '#c9a7ff' });
           var left = res.shovel ? (res.shovel.type === 'SHOVEL_GOLD' ? '无限' :
             (res.shovel.usesLeft > 0 ? res.shovel.usesLeft + ' 次' : '0 次')) : '已用完';
-          setMessage('已铲除【' + UI.kindLabel(res.piece.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) +
-            '，返还 ' + res.refund + ' 金币；铲子剩余：' + left + '。', 'success');
+          var shovelMsg = '已铲除【' + UI.kindLabel(res.piece.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) +
+            '，返还 ' + res.refund + ' 金币；铲子剩余：' + left + '。';
+          setMessage(shovelMsg, 'success');
           if (!res.shovel) ui.mode = 'IDLE';
           ui.dragShovel = false;
           clearSelection();
           refreshAll();
+          afterChainRemoval(chainFin, shovelMsg);
         } catch (err) {
           sfx('error');
           setMessage(UI.reasonText(err), 'warn');
@@ -2346,13 +2726,19 @@
         return;
       }
       try {
+        var chainBefore1 = PROG.getKnightChain(state);
         var refund = SH.sellPlant(state, sq.row, sq.col);
+        var chainFin1 = chainBefore1 && chainBefore1.row === sq.row && chainBefore1.col === sq.col &&
+          piece && piece.kind === KIND.KNIGHT ? PROG.endKnightChainByRemoval(state) : null;
         sfx('buy');
-        setMessage('已铲除【' + UI.kindLabel(piece.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，返还 ' + refund + ' 金币。', 'success');
+        var sellMsg = '已铲除【' + UI.kindLabel(piece.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) +
+          '，返还 ' + refund + ' 金币。';
+        setMessage(sellMsg, 'success');
         ui.mode = 'IDLE';
         ui.dragShovel = false;
         clearSelection();
         refreshAll();
+        afterChainRemoval(chainFin1, sellMsg);
       } catch (err) {
         sfx('error');
         setMessage(UI.reasonText(err), 'warn');
@@ -2467,14 +2853,23 @@
         });
         sfx('summon');
       }
+      if (res.itemId === 'GREEDY_EYE') {
+        msg = '贪婪之瞳已激活（-' + res.price + ' 金币）：非推车击杀按同类植物购买价的一半掉金币，尸王/船长掉落 ' +
+          D.GREEDY_BOSS_GOLD + '。';
+      } else if (res.itemId === 'TIME_BOMB') {
+        msg = '时空爆弹已启动（-' + res.price + ' 金币）：本次行动结束后，僵尸时间暂停，你可以连续行动两回合。';
+      }
       setMessage(msg, 'success');
+      var greedy = collectGreedyRewards([], res.bossTransform);
       if (res.clearedZombies > 0) {
         var ended = PROG.checkEndOfLevel(state);
         refreshAll();
+        if (greedy.length) playGreedyCoins(greedy);
         if (ended && state.phase === PHASE.WON) { handleWaveCleared(); return; }
         return;
       }
       refreshAll();
+      if (greedy.length) playGreedyCoins(greedy);
     }
 
     // —— 模式取消 ——
@@ -2534,7 +2929,8 @@
         lines: [
           '你的回合：点带金环的植物，再点红格里的僵尸开火；也可以直接把植物拖到红格（攻击）或蓝点（移动）上松开。象/车/后可一次选多个目标。',
           '能被打到的僵尸脚下有橙色圈印；双击僵尸 = 自动用攻击力最高的植物攻击它（先手开波前同样可用）。',
-          '每回合只有 1 株植物能行动；不想动就点「跳过行动」。'
+          '每回合只有 1 株植物能行动；不想动就点「跳过行动」。',
+          '马 Lv2 起可移动；击杀 1-4 行僵尸会「践踏他们」，Lv3 触发后可继续用这匹马连击，Lv4 践踏后本轮攻击力临时变为 999。'
         ]
       },
       {
@@ -2543,7 +2939,8 @@
         lines: [
           '点兵种卡选兵种，再点棋盘绿格种下；也可以直接把兵种卡拖到棋盘格子上。',
           '兵只能种在第 2 行；马/象/车/后限白方 1-4 行；每种植物有场上数量上限。',
-          '道具可点击或拖拽：药水拖到兵种卡秒满级；推车拖到棋盘清一列；推车×8 点击需再点一次确认、拖到棋盘直接清屏；铲子拖到植物上半价返还。'
+          '道具可点击或拖拽：药水拖到兵种卡秒满级；推车拖到棋盘清一列；推车×8 点击需再点一次确认、拖到棋盘直接清屏；铲子拖到植物上半价返还。',
+          '贪婪之瞳：非推车击杀掉金币，尸王/船长掉 1000；时空爆弹：本回合结束后僵尸暂停一回合；后·弹幕：后 Lv2+ 时双击道具或拖到后身上，消耗 400 金币与本次行动。'
         ]
       },
       {
@@ -2551,6 +2948,7 @@
         title: '升级植物',
         lines: [
           '点兵种卡出现「＋能量」确认，再点一次买 1 能量（可连续点）；能量集满自动升级，攻/血提升。',
+          '兵 Lv4 首次从第 2 行出发可以走一格或两格（两格路径必须为空）。',
           '开局能量豆：拖到兵种卡 = 该兵种 +1 能量；拖到棋盘 = 调整站位（拖动植物换位）。',
           '不用能量豆、直接点植物（或双击可攻击的僵尸、把植物拖到僵尸上松开）= 先下手为强，本波由你先行动。'
         ]

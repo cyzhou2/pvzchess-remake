@@ -16,6 +16,29 @@
     return D.plantLevelStats(chapter || 1, kind, level || 1).attack;
   }
 
+  function attackDamage(attacker, level, chapter, opts) {
+    if (opts && attacker.kind === KIND.KNIGHT && opts.attackOverride > 0) return opts.attackOverride;
+    return plantAttackAt(attacker.kind, level, chapter);
+  }
+
+  // 贪婪之瞳：非推车击杀结算金币；返回 { kind,row,col,gold } 供 UI 做飞金币动画
+  function grantGreedyReward(state, zombieKind, at) {
+    if (!state || !state.ownedItems || !state.ownedItems.GREEDY_EYE) return null;
+    var gold = D.greedyGoldForZombie(state.chapter || 1, zombieKind);
+    if (gold <= 0) return null;
+    state.gold += gold;
+    return { kind: zombieKind, row: at.row, col: at.col, gold: gold };
+  }
+
+  function grantGreedyKills(state, killed) {
+    var rewards = [];
+    (killed || []).forEach(function (p) {
+      var r = grantGreedyReward(state, p.kind, { row: p.row, col: p.col });
+      if (r) rewards.push(r);
+    });
+    return rewards;
+  }
+
   function applyDamage(board, row, col, dmg) {
     var victim = B.getCell(board, row, col);
     if (!victim) return null;
@@ -146,6 +169,33 @@
     return { recoil: false };
   }
 
+  // 后·弹幕：八个方向无限穿透，无视友军阻挡；每个僵尸只结算一次
+  function queenBarrage(board, attacker, level, chapter) {
+    if (!attacker || attacker.owner !== OWNER.PLANT || attacker.kind !== KIND.QUEEN) {
+      throw E.gameError(REASON.NO_TARGET);
+    }
+    var targets = R.queenBarrageTargets(attacker, board);
+    if (!targets.length) throw E.gameError(REASON.NO_TARGET);
+    var dmg = plantAttackAt(KIND.QUEEN, level, chapter || 1);
+    var killed = [];
+    var events = [];
+    var hits = [];
+    targets.forEach(function (sq) {
+      var victim = B.getCell(board, sq.row, sq.col);
+      if (!victim || victim.owner !== OWNER.ZOMBIE) return;
+      hits.push({ row: sq.row, col: sq.col, damage: dmg, kind: victim.kind });
+      hitZombie(board, sq.row, sq.col, dmg, killed, events);
+    });
+    if (!hits.length) throw E.gameError(REASON.NO_TARGET);
+    events.push({
+      type: 'barrage',
+      from: { row: attacker.row, col: attacker.col },
+      hits: hits,
+      damage: dmg
+    });
+    return { killed: killed, knocked: [], events: events, lost: [], hits: hits, damage: dmg };
+  }
+
   function ch2PlayerAttack(board, attacker, level, targets, opts) {
     var chapter = 2;
     var kind = attacker.kind;
@@ -204,7 +254,7 @@
     for (var i = 0; i < targets.length; i += 1) {
       if (!isLegalTarget(legal, targets[i])) throw E.gameError(REASON.NO_TARGET);
     }
-    var dmg = plantAttackAt(kind, level, chapter);
+    var dmg = attackDamage(attacker, level, chapter, opts);
     var settled = {};
     targets.forEach(function (sq) {
       var victim = B.getCell(board, sq.row, sq.col);
@@ -236,7 +286,7 @@
     for (var i = 0; i < targets.length; i += 1) {
       if (!isLegalTarget(legal, targets[i])) throw E.gameError(REASON.NO_TARGET);
     }
-    var dmg = plantAttackAt(attacker.kind, level);
+    var dmg = attackDamage(attacker, level, 1, opts);
     var killed = [];
     var knocked = [];
     var events = [];
@@ -349,6 +399,9 @@
   var API = {
     plantAttackAt: plantAttackAt,
     playerAttack: playerAttack,
+    queenBarrage: queenBarrage,
+    grantGreedyReward: grantGreedyReward,
+    grantGreedyKills: grantGreedyKills,
     applyKnockback: applyKnockback,
     zombieAttack: zombieAttack,
     kingSlay: kingSlay

@@ -5,6 +5,7 @@
   var IS_NODE = (typeof module !== 'undefined' && module.exports);
   var D = IS_NODE ? require('./data.js') : global.PVZ.D;
   var B = IS_NODE ? require('./board.js') : global.PVZ.board;
+  var C = IS_NODE ? require('./combat.js') : global.PVZ.combat;
 
   var KIND = D.KIND;
   var OWNER = D.OWNER;
@@ -189,20 +190,23 @@
       if (cell.hp < 0) cell.hp = 0;
       state.chapterState.trap = null;
       var transform = cell.hp <= 0 ? transformBoss(state) : null;
+      var bossReward = transform ? C.grantGreedyReward(state, KIND.ZOMBIE_CAPTAIN, at) : null;
       return {
         action: 'trap_boss',
         at: at,
         damage: ECO.TRAP_BOSS_DAMAGE,
         transformed: !!transform,
-        transformEvent: transform
+        transformEvent: transform,
+        greedyReward: bossReward
       };
     }
     var kind = cell.kind;
     B.setCell(state.board, trap.row, trap.col, null);
     state.chapterState.trap = null;
     state.stats.kills += 1;
+    var reward = C.grantGreedyReward(state, kind, at);
     state.log.push({ text: '陷阱触发：' + (D.KIND_LABEL[kind] || kind) + ' 被消灭' });
-    return { action: 'trap', kind: kind, at: at };
+    return { action: 'trap', kind: kind, at: at, greedyReward: reward };
   }
 
   // 僵尸移动后踩中陷阱
@@ -215,18 +219,21 @@
       if (zombie.hp < 0) zombie.hp = 0;
       state.chapterState.trap = null;
       var transform = zombie.hp <= 0 ? transformBoss(state) : null;
+      var bossReward = transform ? C.grantGreedyReward(state, KIND.ZOMBIE_CAPTAIN, { row: trap.row, col: trap.col }) : null;
       return {
         action: 'trap_boss',
         at: { row: trap.row, col: trap.col },
         damage: ECO.TRAP_BOSS_DAMAGE,
         transformed: !!transform,
-        transformEvent: transform
+        transformEvent: transform,
+        greedyReward: bossReward
       };
     }
     B.setCell(state.board, zombie.row, zombie.col, null);
     state.chapterState.trap = null;
     state.stats.kills += 1;
-    return { action: 'trap', kind: zombie.kind, at: { row: zombie.row, col: zombie.col } };
+    var reward = C.grantGreedyReward(state, zombie.kind, { row: zombie.row, col: zombie.col });
+    return { action: 'trap', kind: zombie.kind, at: { row: zombie.row, col: zombie.col }, greedyReward: reward };
   }
 
   var API = {

@@ -47,7 +47,11 @@
     STEEL_ARM_INVALID_TARGET: 'steel_arm_invalid_target',
     GOLD_KILL_UNAVAILABLE: 'gold_kill_unavailable',
     GOLD_KILL_FORBIDDEN: 'gold_kill_forbidden',
-    CART_DISABLED_BOSS: 'cart_disabled_boss'
+    CART_DISABLED_BOSS: 'cart_disabled_boss',
+    GREEDY_EYE_ALREADY_OWNED: 'greedy_eye_already_owned',
+    TIME_BOMB_ALREADY_ARMED: 'time_bomb_already_armed',
+    QUEEN_BARRAGE_UNAVAILABLE: 'queen_barrage_unavailable',
+    KNIGHT_CHAIN_LOCKED: 'knight_chain_locked'
   });
 
   function GameError(reason, details) {

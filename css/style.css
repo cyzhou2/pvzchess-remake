@@ -484,7 +484,7 @@ html, body {
 }
 .board-wrap {
   flex: 0 1 auto;
-  width: min(100%, max(220px, calc(100dvh - 336px)));
+  width: min(100%, max(220px, calc(100dvh - 378px)));
   max-height: 100%;
   aspect-ratio: 1 / 1;
 }
@@ -599,8 +599,8 @@ html, body {
   animation: tilePulse 1s ease-in-out infinite;
 }
 
-/* 道具栏 */
-.item-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+/* 道具栏：两行（7 列） */
+.item-bar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .item-tile {
   display: flex;
   flex-direction: column;
@@ -611,7 +611,7 @@ html, body {
   background: #fffaf0;
   border: 2px solid #9c7b42;
   border-radius: 8px;
-  padding: 3px 2px 4px;
+  padding: 3px 1px 4px;
   color: #3b2c14;
   cursor: pointer;
   touch-action: manipulation;
@@ -624,6 +624,8 @@ html, body {
 .item-tile[data-item] { touch-action: none; cursor: grab; }
 .item-tile.armed { border-color: #d44c3c; background: #ffe9d9; box-shadow: 0 0 0 2px rgba(212, 76, 60, 0.35); }
 .item-tile.armed .it-price { color: #b23a24; }
+.item-tile.passive { border-color: #6f9a3a; background: #eef8dd; }
+.item-tile.passive .it-glyph { color: #4c8a1f; }
 .item-tile.shovel { touch-action: none; background: linear-gradient(#fff6dd, #f2e2b4); border-color: #b9924a; }
 .it-glyph { font-size: 16px; line-height: 1.1; color: #4c8a1f; }
 .item-tile.shovel .it-glyph { color: #8a5a12; }
@@ -686,9 +688,27 @@ html, body {
 
 .panel-sub { font-size: 12px; color: #6d5a35; margin: 4px 0; }
 
-/* —— 鼠标虚影（跟随指针的道具 / 植物预览） —— */
-.cursor-ghost {
+/* —— 贪婪之瞳：击杀金币飞入金币栏 —— */
+.greedy-coin {
   position: fixed;
+  z-index: 400;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #7a5100;
+  font-weight: 900;
+  background: radial-gradient(circle at 32% 26%, #fff6b8, #ffd94d 55%, #d99a1f 100%);
+  border: 2px solid #9c6d14;
+  box-shadow: 0 0 12px rgba(255, 215, 70, 0.75), inset 0 0 0 2px rgba(255, 250, 210, 0.5);
+  pointer-events: none;
+  transition: left 0.64s cubic-bezier(0.4, 0.1, 0.7, 1), top 0.64s cubic-bezier(0.4, 0.1, 0.7, 1),
+    width 0.64s ease, height 0.64s ease, font-size 0.64s ease, opacity 0.64s ease;
+}
+
+/* —— 鼠标虚影（跟随指针的道具 / 植物预览） —— */
+.cursor-ghost {  position: fixed;
   left: 0;
   top: 0;
   z-index: 300;
@@ -826,7 +846,7 @@ html, body {
 .hud-chip.boss { border-color: rgba(255, 122, 90, 0.55); background: rgba(74, 14, 8, 0.55); }
 .hud-chip.boss .hud-label { color: #ffbf9f; }
 .hud-chip.boss .hud-value { color: #ff8f6b; }
-.item-bar.ch2 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.item-bar.ch2 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .item-bar.ch2 .it-name { font-size: 8.5px; letter-spacing: -0.2px; }
 .item-bar.ch2 .it-glyph { font-size: 15px; }
 .item-bar.ch2 .it-price { font-size: 8px; }
@@ -840,7 +860,7 @@ html, body {
 
 @media (orientation: portrait) {
   #screen-battle.ch2 .board-wrap {
-    width: min(100%, max(210px, calc(100dvh - 402px)));
+    width: min(100%, max(210px, calc(100dvh - 442px)));
   }
 }
 

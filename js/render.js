@@ -711,6 +711,8 @@
       resize: resize,
       draw: draw,
       cellAtPoint: cellAtPoint,
+      cellRect: cellRect,
+      center: center,
       pieceById: pieceById
     };
   }

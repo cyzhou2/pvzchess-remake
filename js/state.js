@@ -17,12 +17,14 @@
       return {
         GOLD_GAINER: 0,
         GOLD_GAINER_PLUS: 0,
+        GREEDY_EYE: 0,
         FREE_CART_X8: D.CH2_ECONOMY.INITIAL_FREE_CART_X8
       };
     }
     return {
       GOLD_GAINER: 0,
       GOLD_GAINER_PLUS: 0,
+      GREEDY_EYE: 0,
       VAMPIRE_BOOK: 0,
       FREE_CART_X8: D.ECONOMY.INITIAL_FREE_CART_X8
     };
@@ -34,10 +36,19 @@
         shovel: null,
         trap: null,
         boss: null,
-        queenDivePending: false
+        queenDivePending: false,
+        timeBombArmed: false,
+        knightChain: null
       };
     }
-    return { shovel: null, trap: null, boss: null, queenDivePending: false };
+    return {
+      shovel: null,
+      trap: null,
+      boss: null,
+      queenDivePending: false,
+      timeBombArmed: false,
+      knightChain: null
+    };
   }
 
   function createGameState(opts) {

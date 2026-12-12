@@ -65,7 +65,7 @@ test('第二章配置：4300 金币、20 天、植物数值与目标数', () => 
   assert.strictEqual(D.initialGold(2), 4300);
   assert.strictEqual(D.totalLevels(2), 20);
   assert.strictEqual(D.CH2_PLANTS[K.PAWN].cost, 150);
-  assert.strictEqual(D.CH2_PLANTS[K.KNIGHT].cost, 300);
+  assert.strictEqual(D.CH2_PLANTS[K.KNIGHT].cost, 250);
   assert.strictEqual(D.CH2_PLANTS[K.BISHOP].cost, 350);
   assert.strictEqual(D.CH2_PLANTS[K.ROOK].cost, 450);
   assert.strictEqual(D.CH2_PLANTS[K.QUEEN].cost, 850);
@@ -320,7 +320,10 @@ test('第二章兵：目标数 1/2/3，L4 可前移一格', () => {
 
   const s3 = ch2State();
   const pawn4 = put(s3, K.PAWN, 2, 4, { level: 4 });
-  assert.deepStrictEqual(R.playerLegalMoves(pawn4, s3.board, 4, 2), [{ row: 3, col: 4 }]);
+  assert.deepStrictEqual(R.playerLegalMoves(pawn4, s3.board, 4, 2), [
+    { row: 3, col: 4 },
+    { row: 4, col: 4 }
+  ]);
   assert.strictEqual(s3.species.level[K.PAWN], 1);
 });
 
@@ -660,8 +663,8 @@ test('第二章陷阱跨天保留；计分含存活植物 50% 清算', () => {
   s2.result = 'LOST';
   s2.stats.kills = 5;
   s2.gold = 1000;
-  assert.strictEqual(PROG.liquidationValue(s2), 225);
-  assert.strictEqual(PROG.computeScore(s2), 2 * 1000 + 5 * 40 + 1000 + 225);
+  assert.strictEqual(PROG.liquidationValue(s2), 200);
+  assert.strictEqual(PROG.computeScore(s2), 2 * 1000 + 5 * 40 + 1000 + 200);
 
   const s3 = ch2State(20);
   s3.result = 'WON';

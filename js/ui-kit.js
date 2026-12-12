@@ -126,7 +126,11 @@
     steel_arm_invalid_target: function () { return '只能给普通植物装备钢铁之臂（王/后不可）'; },
     gold_kill_unavailable: function () { return '金铲强杀次数已用完'; },
     gold_kill_forbidden: function () { return '水手长与船长不能被强杀'; },
-    cart_disabled_boss: function () { return '第 20 天船长甲板禁止使用小推车'; }
+    cart_disabled_boss: function () { return '第 20 天船长甲板禁止使用小推车'; },
+    greedy_eye_already_owned: function () { return '贪婪之瞳已经激活，本局永久生效'; },
+    time_bomb_already_armed: function () { return '时空爆弹已启动，等本回合结束后触发'; },
+    queen_barrage_unavailable: function () { return '需要场上有一株 Lv2+ 的后才能发动弹幕'; },
+    knight_chain_locked: function () { return '践踏连击期间只能由这匹马继续攻击，或结束连击'; }
   };
 
   function reasonText(err) {

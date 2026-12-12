@@ -8,7 +8,7 @@
   var ST = IS_NODE ? require('./state.js') : global.PVZ.state;
 
   var PREFIX = 'pvzchess-remake:';
-  var SAVE_VERSION = 4;
+  var SAVE_VERSION = 5;
   var SLOTS_PER_CHAPTER = 3;
 
   function chapterSlotKey(chapter, slot) { return PREFIX + 'ch' + chapter + ':slot:' + slot; }
@@ -187,6 +187,17 @@
       };
     }
     cs.queenDivePending = !!srcCs.queenDivePending;
+    cs.timeBombArmed = !!srcCs.timeBombArmed;
+    if (srcCs.knightChain &&
+        typeof srcCs.knightChain.row === 'number' &&
+        typeof srcCs.knightChain.col === 'number') {
+      cs.knightChain = {
+        row: srcCs.knightChain.row,
+        col: srcCs.knightChain.col,
+        attackOverride: typeof srcCs.knightChain.attackOverride === 'number'
+          ? srcCs.knightChain.attackOverride : 0
+      };
+    }
     if (chapter === 2 && meta.level === 20 && !cs.boss) {
       cs.boss = { wavesSummoned: 0, transformed: false };
     }

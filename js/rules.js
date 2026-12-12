@@ -104,6 +104,24 @@
     });
   }
 
+  // 后·弹幕：八方向全穿透，无视友军阻挡，也不被僵尸阻挡
+  function queenBarrageTargets(piece, board) {
+    var out = [];
+    for (var i = 0; i < QUEEN_DIRS.length; i += 1) {
+      var dr = QUEEN_DIRS[i][0];
+      var dc = QUEEN_DIRS[i][1];
+      var row = piece.row + dr;
+      var col = piece.col + dc;
+      while (B.isInBounds(row, col)) {
+        var cell = B.getCell(board, row, col);
+        if (cell && cell.owner !== piece.owner) out.push({ row: row, col: col });
+        row += dr;
+        col += dc;
+      }
+    }
+    return out;
+  }
+
   // 车冲刺候选：同行/同列的所有僵尸，点选方向后冲刺
   function rookChargeTargets(piece, board) {
     return B.listPieces(board).filter(function (p) {
@@ -164,14 +182,25 @@
     throw new Error('unhandled player kind: ' + kind);
   }
 
-  // 移动候选：仅满级解锁（兵4级 / 马象车4级 / 后3级 / 王4级；第一章王不可移）
+  // 移动候选：马 2 级即可移动；兵4级 / 象车4级 / 后3级 / 王4级（第一章王不可移）
   function playerMoveCandidates(piece, board, level, chapter) {
     var kind = piece.kind;
     var ch = pieceChapter(piece, chapter);
     if (piece.armored) return [];
     if (kind === KIND.PAWN) {
       if (level < 4) return [];
-      return [{ row: piece.row + forwardDir(piece), col: piece.col }];
+      var fd = forwardDir(piece);
+      var moves = [{ row: piece.row + fd, col: piece.col }];
+      if (piece.row === D.PAWN_PLANT_ROW) {
+        var midRow = piece.row + fd;
+        var farRow = piece.row + fd * 2;
+        if (B.isInBounds(farRow, piece.col) &&
+            B.getCell(board, midRow, piece.col) === null &&
+            B.getCell(board, farRow, piece.col) === null) {
+          moves.push({ row: farRow, col: piece.col });
+        }
+      }
+      return moves;
     }
     if (kind === KIND.KING) {
       if (ch !== 2 || level < 4) return [];
@@ -179,7 +208,8 @@
     }
     var queenMoveLevel = ch === 2 ? 3 : 2;
     if (kind === KIND.QUEEN && level < queenMoveLevel) return [];
-    if ((kind === KIND.KNIGHT || kind === KIND.BISHOP || kind === KIND.ROOK) && level < 4) return [];
+    if (kind === KIND.KNIGHT && level < 2) return [];
+    if ((kind === KIND.BISHOP || kind === KIND.ROOK) && level < 4) return [];
     if (kind === KIND.KNIGHT) return squaresFromDeltas(piece, KNIGHT_DELTAS);
     var dirs = kind === KIND.BISHOP ? BISHOP_DIRS : kind === KIND.ROOK ? ROOK_DIRS : kind === KIND.QUEEN ? QUEEN_DIRS : null;
     if (dirs) return raySlideEmpty(piece, board, dirs);
@@ -374,6 +404,7 @@
     frontTwoCells: frontTwoCells,
     queenExecuteTargets: queenExecuteTargets,
     bishopVolleyTargets: bishopVolleyTargets,
+    queenBarrageTargets: queenBarrageTargets,
     rookChargeTargets: rookChargeTargets,
     rookChargePath: rookChargePath,
     zombieMoves: zombieMoves,

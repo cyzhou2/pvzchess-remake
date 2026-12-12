@@ -8,6 +8,7 @@
   var E = IS_NODE ? require('./errors.js') : global.PVZ;
   var U = IS_NODE ? require('./upgrades.js') : global.PVZ.upgrades;
   var BOSS = IS_NODE ? require('./boss.js') : global.PVZ.boss;
+  var C = IS_NODE ? require('./combat.js') : global.PVZ.combat;
 
   var KIND = D.KIND;
   var OWNER = D.OWNER;
@@ -183,6 +184,18 @@
 
   // 前置校验 + 实付价（无副作用）
   function resolvePurchase(state, itemId, arg) {
+    if (itemId === 'QUEEN_BARRAGE') throw E.gameError(REASON.INVALID_ACTION);
+    if (itemId === 'GREEDY_EYE' && state.ownedItems.GREEDY_EYE) {
+      throw E.gameError(REASON.GREEDY_EYE_ALREADY_OWNED);
+    }
+    if (itemId === 'TIME_BOMB') {
+      if (state.chapterState && state.chapterState.timeBombArmed) {
+        throw E.gameError(REASON.TIME_BOMB_ALREADY_ARMED);
+      }
+      if (state.phase !== PHASE.PLACEMENT && state.phase !== PHASE.PLAYER_TURN) {
+        throw E.gameError(REASON.INVALID_ACTION);
+      }
+    }
     return chapterOf(state) === 2
       ? resolvePurchaseChapter2(state, itemId, arg)
       : resolvePurchaseChapter1(state, itemId, arg);
@@ -260,6 +273,13 @@
       case 'GOLD_GAINER_PLUS':
         state.ownedItems.GOLD_GAINER_PLUS += 1;
         break;
+      case 'GREEDY_EYE':
+        state.ownedItems.GREEDY_EYE = 1;
+        break;
+      case 'TIME_BOMB':
+        state.chapterState.timeBombArmed = true;
+        result.timeBombArmed = true;
+        break;
       case 'CART':
         result.clearedZombies = clearColumn(state, arg.col);
         break;
@@ -286,6 +306,13 @@
         break;
       case 'GOLD_GAINER_PLUS':
         state.ownedItems.GOLD_GAINER_PLUS += 1;
+        break;
+      case 'GREEDY_EYE':
+        state.ownedItems.GREEDY_EYE = 1;
+        break;
+      case 'TIME_BOMB':
+        state.chapterState.timeBombArmed = true;
+        result.timeBombArmed = true;
         break;
       case 'SHOVEL_WOOD':
       case 'SHOVEL_IRON':
@@ -361,7 +388,8 @@
     B.setCell(state.board, row, col, null);
     state.stats.kills += 1;
     shovel.goldKills -= 1;
-    return { piece: piece, goldKills: shovel.goldKills };
+    var greedyReward = C.grantGreedyReward(state, piece.kind, { row: row, col: col });
+    return { piece: piece, goldKills: shovel.goldKills, greedyReward: greedyReward };
   }
 
   function clearColumn(state, col) {

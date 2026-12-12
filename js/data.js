@@ -144,8 +144,8 @@
   // —— 第一章植物数值表（文档 01 第 3 节） ——
   var PLANTS = {};
   PLANTS[KIND.PAWN] = { attack: 10, hp: 10, cost: 100, maxCount: 8, upgradeEnergy: [1, 2, 3], maxLevel: 4 };
-  PLANTS[KIND.KNIGHT] = { attack: 30, hp: 35, cost: 200, maxCount: 2, upgradeEnergy: [3, 3, 3], maxLevel: 4 };
-  PLANTS[KIND.BISHOP] = { attack: 35, hp: 40, cost: 300, maxCount: 2, upgradeEnergy: [4, 4, 4], maxLevel: 4 };
+  PLANTS[KIND.KNIGHT] = { attack: 40, hp: 40, cost: 250, maxCount: 2, upgradeEnergy: [3, 3, 3], maxLevel: 4 };
+  PLANTS[KIND.BISHOP] = { attack: 40, hp: 40, cost: 300, maxCount: 2, upgradeEnergy: [4, 4, 4], maxLevel: 4 };
   PLANTS[KIND.ROOK] = { attack: 50, hp: 50, cost: 500, maxCount: 2, upgradeEnergy: [5, 5, 5], maxLevel: 4 };
   PLANTS[KIND.QUEEN] = { attack: 100, hp: 90, cost: 900, maxCount: 1, upgradeEnergy: [9], maxLevel: 2 };
   PLANTS[KIND.KING] = { attack: 0, hp: 0, cost: 0, maxCount: 1, upgradeEnergy: [], maxLevel: 1 };
@@ -153,8 +153,8 @@
   // 逐级数值（第一章沿用原公式：非后/王每级 +1 攻 / +1 血，最多累计两级）
   var PLANT_LEVELS = { 1: {}, 2: {} };
   PLANT_LEVELS[1][KIND.PAWN] = { attack: [10, 20, 30, 30], hp: [10, 20, 30, 30] };
-  PLANT_LEVELS[1][KIND.KNIGHT] = { attack: [30, 40, 50, 50], hp: [35, 45, 55, 55] };
-  PLANT_LEVELS[1][KIND.BISHOP] = { attack: [35, 45, 55, 55], hp: [40, 50, 60, 60] };
+  PLANT_LEVELS[1][KIND.KNIGHT] = { attack: [40, 50, 60, 70], hp: [40, 50, 60, 70] };
+  PLANT_LEVELS[1][KIND.BISHOP] = { attack: [40, 50, 60, 60], hp: [40, 50, 60, 60] };
   PLANT_LEVELS[1][KIND.ROOK] = { attack: [50, 60, 70, 70], hp: [50, 60, 70, 70] };
   PLANT_LEVELS[1][KIND.QUEEN] = { attack: [100, 100], hp: [90, 90] };
   PLANT_LEVELS[1][KIND.KING] = { attack: [0], hp: [0] };
@@ -162,14 +162,14 @@
   // —— 第二章植物数值表 ——
   var CH2_PLANTS = {};
   CH2_PLANTS[KIND.PAWN] = { cost: 150, maxCount: 8, upgradeEnergy: [2, 2, 2], maxLevel: 4 };
-  CH2_PLANTS[KIND.KNIGHT] = { cost: 300, maxCount: 2, upgradeEnergy: [4, 4, 4], maxLevel: 4 };
+  CH2_PLANTS[KIND.KNIGHT] = { cost: 250, maxCount: 2, upgradeEnergy: [4, 4, 4], maxLevel: 4 };
   CH2_PLANTS[KIND.BISHOP] = { cost: 350, maxCount: 2, upgradeEnergy: [4, 4, 4], maxLevel: 4 };
   CH2_PLANTS[KIND.ROOK] = { cost: 450, maxCount: 2, upgradeEnergy: [6, 6, 6], maxLevel: 4 };
   CH2_PLANTS[KIND.QUEEN] = { cost: 850, maxCount: 1, upgradeEnergy: [8, 8], maxLevel: 3 };
   CH2_PLANTS[KIND.KING] = { cost: 0, maxCount: 1, upgradeEnergy: [2, 2, 2], maxLevel: 4 };
   PLANT_LEVELS[2][KIND.PAWN] = { attack: [20, 20, 30, 30], hp: [10, 20, 40, 40] };
-  PLANT_LEVELS[2][KIND.KNIGHT] = { attack: [30, 30, 30, 40], hp: [40, 50, 60, 60] };
-  PLANT_LEVELS[2][KIND.BISHOP] = { attack: [40, 45, 45, 55], hp: [30, 30, 40, 40] };
+  PLANT_LEVELS[2][KIND.KNIGHT] = { attack: [40, 50, 60, 70], hp: [40, 50, 60, 70] };
+  PLANT_LEVELS[2][KIND.BISHOP] = { attack: [40, 45, 45, 55], hp: [40, 40, 50, 50] };
   PLANT_LEVELS[2][KIND.ROOK] = { attack: [70, 70, 80, 85], hp: [45, 50, 60, 75] };
   PLANT_LEVELS[2][KIND.QUEEN] = { attack: [90, 90, 120], hp: [90, 90, 100] };
   PLANT_LEVELS[2][KIND.KING] = { attack: [20, 30, 50, 50], hp: [10, 20, 30, 30] };
@@ -317,7 +317,10 @@
     CART: { id: 'CART', name: '小推车', cost: 500, desc: '清除一列僵尸（无视二级兵免死）' },
     CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸（直接过关）' },
     SHOVEL: { id: 'SHOVEL', name: '铲子', cost: 0, desc: '免费：点击或拖到植物上铲除，返还半价金币' },
-    VAMPIRE_BOOK: { id: 'VAMPIRE_BOOK', name: '吸血书', cost: 1000, desc: '每级 +10% 金币转化率，满 5 级（仅无尽）' }
+    VAMPIRE_BOOK: { id: 'VAMPIRE_BOOK', name: '吸血书', cost: 1000, desc: '每级 +10% 金币转化率，满 5 级（仅无尽）' },
+    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车击杀按同类植物半价掉金币；尸王/船长 1000' },
+    TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '使用后本回合结束僵尸时间暂停，可连续行动；清空当日则吞掉' },
+    QUEEN_BARRAGE: { id: 'QUEEN_BARRAGE', name: '后·弹幕', cost: 400, desc: '后 Lv2+：向八个方向发射无限穿透、无视友军阻挡的弹幕' }
   };
 
   // —— 第二章道具 ——
@@ -331,7 +334,10 @@
     TRAP: { id: 'TRAP', name: '地板陷阱', cost: 200, desc: '随机埋在 6-8 行；踩中即死，最多 1 个' },
     STEEL_ARM: { id: 'STEEL_ARM', name: '钢铁之臂', cost: 300, desc: '装备植物免疫伤害；场上最多 2 个' },
     CART: { id: 'CART', name: '小推车', cost: 200, desc: '清除一列僵尸；第 20 天禁用' },
-    CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸；开局赠送一次' }
+    CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸；开局赠送一次' },
+    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车击杀按同类植物半价掉金币；尸王/船长 1000' },
+    TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '使用后本回合结束僵尸时间暂停，可连续行动；清空当日则吞掉' },
+    QUEEN_BARRAGE: { id: 'QUEEN_BARRAGE', name: '后·弹幕', cost: 400, desc: '后 Lv2+：向八个方向发射无限穿透、无视友军阻挡的弹幕' }
   };
 
   // 经济系数（共用部分）
@@ -361,6 +367,10 @@
     BOSS_SUMMON_COUNT: 6,
     TRAP_BOSS_DAMAGE: 150
   }));
+
+  var GREEDY_BOSS_GOLD = 1000; // 尸王 / 船长
+  var KNIGHT_TRAMPLE_ATTACK = 9990; // 临时攻击力 999（内部 ×10）
+  var QUEEN_BARRAGE_MIN_LEVEL = 2;
 
   var CHAPTERS = [
     {
@@ -435,6 +445,21 @@
     };
   }
 
+  // 贪婪之瞳：按僵尸走法映射到同类植物，掉落铲除价（购入价一半）；王/船长固定 1000
+  function greedyGoldForZombie(chapter, zombieKind) {
+    if (zombieKind === KIND.ZOMBIE_KING || zombieKind === KIND.ZOMBIE_CAPTAIN) return GREEDY_BOSS_GOLD;
+    var spec = ZOMBIES[zombieKind];
+    if (!spec) return 0;
+    var plantKind = null;
+    if (spec.move === 'pawn') plantKind = KIND.PAWN;
+    else if (spec.move === 'knight') plantKind = KIND.KNIGHT;
+    else if (spec.move === 'bishop') plantKind = KIND.BISHOP;
+    else if (spec.move === 'rook') plantKind = KIND.ROOK;
+    else if (spec.move === 'queen') plantKind = KIND.QUEEN;
+    if (!plantKind) return 0;
+    return Math.floor(plantSpec(chapter, plantKind).cost * economyForChapter(chapter).SELL_REFUND_RATIO);
+  }
+
   var GAME_NAME = '植物大战僵尸国际象棋版';
 
   var DATA = {
@@ -468,6 +493,9 @@
     CH2_ITEMS: CH2_ITEMS,
     ECONOMY: ECONOMY,
     CH2_ECONOMY: CH2_ECONOMY,
+    GREEDY_BOSS_GOLD: GREEDY_BOSS_GOLD,
+    KNIGHT_TRAMPLE_ATTACK: KNIGHT_TRAMPLE_ATTACK,
+    QUEEN_BARRAGE_MIN_LEVEL: QUEEN_BARRAGE_MIN_LEVEL,
     CHAPTERS: CHAPTERS,
     STORY: STORY,
     GAME_NAME: GAME_NAME,
@@ -483,7 +511,8 @@
     initialGold: initialGold,
     totalLevels: totalLevels,
     buildLevel: buildLevel,
-    chapterConfig: chapterConfig
+    chapterConfig: chapterConfig,
+    greedyGoldForZombie: greedyGoldForZombie
   };
 
   global.PVZ = global.PVZ || {};

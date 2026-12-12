@@ -57,7 +57,67 @@
     if (state.playerActed) throw E.gameError(REASON.ALREADY_ACTED);
   }
 
-  // 攻击（立即结算）；返回 { killed, knocked, events }
+  function getKnightChain(state) {
+    var chain = state.chapterState && state.chapterState.knightChain;
+    if (!chain) return null;
+    var piece = B.getCell(state.board, chain.row, chain.col);
+    if (!piece || piece.owner !== OWNER.PLANT || piece.kind !== KIND.KNIGHT) {
+      state.chapterState.knightChain = null;
+      return null;
+    }
+    return chain;
+  }
+
+  function clearKnightChain(state) {
+    if (state.chapterState) state.chapterState.knightChain = null;
+  }
+
+  // 连击中的马被铲除：立即结束额外回合，交给僵尸行动
+  function endKnightChainByRemoval(state) {
+    var chain = state.chapterState && state.chapterState.knightChain;
+    if (!chain) return { chainEnded: false, ended: false, timePaused: false };
+    clearKnightChain(state);
+    var fin = finalizePlayerAction(state);
+    return { chainEnded: true, ended: fin.ended, timePaused: fin.timePaused };
+  }
+
+  // 践踏他们：击杀 1-4 行僵尸后强制落到尸体格；Lv3+ 继续追加攻击，Lv4 追加攻击力 999
+  function applyKnightTrample(board, attacker, level, killed, events) {
+    if (attacker.kind !== KIND.KNIGHT || level < 2) return null;
+    var victim = null;
+    for (var i = 0; i < killed.length; i += 1) {
+      if (killed[i].row >= D.PLANT_ROW_MIN && killed[i].row <= D.PLANT_ROW_MAX) {
+        victim = killed[i];
+        break;
+      }
+    }
+    if (!victim) return null;
+    var from = { row: attacker.row, col: attacker.col };
+    var to = { row: victim.row, col: victim.col };
+    B.setCell(board, attacker.row, attacker.col, null);
+    attacker.row = to.row;
+    attacker.col = to.col;
+    B.setCell(board, to.row, to.col, attacker);
+    var extraTurn = level >= 3;
+    events.push({
+      type: 'trample',
+      from: from,
+      to: to,
+      victim: { kind: victim.kind, row: victim.row, col: victim.col },
+      extraTurn: extraTurn,
+      attackOverride: level >= 4 ? D.KNIGHT_TRAMPLE_ATTACK : 0,
+      text: '践踏他们！'
+    });
+    return {
+      from: from,
+      to: to,
+      victim: { kind: victim.kind, row: victim.row, col: victim.col },
+      extraTurn: extraTurn,
+      attackOverride: level >= 4 ? D.KNIGHT_TRAMPLE_ATTACK : 0
+    };
+  }
+
+  // 攻击（立即结算）；返回 { killed, knocked, events, trample, extraTurn, timePaused, greedyRewards }
   function playerAttackAction(state, attackerPos, targets, opts) {
     ensurePlayerTurn(state);
     var attacker = B.getCell(state.board, attackerPos.row, attackerPos.col);
@@ -65,28 +125,104 @@
     var level = state.species.level[attacker.kind];
     opts = opts || {};
     opts.chapter = chapterOf(state);
+    var chain = getKnightChain(state);
+    if (chain) {
+      if (attacker.row !== chain.row || attacker.col !== chain.col) {
+        throw E.gameError(REASON.KNIGHT_CHAIN_LOCKED);
+      }
+      if (chain.attackOverride > 0) opts.attackOverride = chain.attackOverride;
+    }
     var res = C.playerAttack(state.board, attacker, level, targets, opts);
     res.killed.forEach(function (k) { SH.vampireGain(state, k.kind); });
     state.stats.kills += res.killed.length;
+    var greedyRewards = C.grantGreedyKills(state, res.killed);
     var bossTransform = null;
     if (chapterOf(state) === 2) {
       var killedBoss = res.killed.filter(function (k) { return k.kind === KIND.ZOMBIE_CAPTAIN; })[0];
       bossTransform = BOSS.afterDamage(state, killedBoss);
     }
-    var ended = finalizePlayerAction(state);
+    var trample = applyKnightTrample(state.board, attacker, level, res.killed, res.events);
+    if (trample && trample.extraTurn && countZombies(state.board) > 0) {
+      state.chapterState.knightChain = {
+        row: attacker.row,
+        col: attacker.col,
+        attackOverride: trample.attackOverride
+      };
+      state.playerActed = false;
+      state.phase = PHASE.PLAYER_TURN;
+      return {
+        killed: res.killed,
+        knocked: res.knocked,
+        events: res.events,
+        lost: res.lost || [],
+        bossTransform: bossTransform,
+        trample: trample,
+        extraTurn: true,
+        timePaused: false,
+        greedyRewards: greedyRewards,
+        ended: false
+      };
+    }
+    clearKnightChain(state);
+    var fin = finalizePlayerAction(state);
     return {
       killed: res.killed,
       knocked: res.knocked,
       events: res.events,
       lost: res.lost || [],
       bossTransform: bossTransform,
-      ended: ended
+      trample: trample,
+      extraTurn: false,
+      timePaused: fin.timePaused,
+      greedyRewards: greedyRewards,
+      ended: fin.ended
+    };
+  }
+
+  // 后·弹幕：消耗 400 金币与本次行动，八方向无限穿透
+  function queenBarrageAction(state) {
+    ensurePlayerTurn(state);
+    if (getKnightChain(state)) throw E.gameError(REASON.KNIGHT_CHAIN_LOCKED);
+    var chapter = chapterOf(state);
+    var queen = null;
+    B.listPieces(state.board).forEach(function (p) {
+      if (!queen && p.owner === OWNER.PLANT && p.kind === KIND.QUEEN) queen = p;
+    });
+    var level = queen ? state.species.level[KIND.QUEEN] : 0;
+    if (!queen || level < D.QUEEN_BARRAGE_MIN_LEVEL) throw E.gameError(REASON.QUEEN_BARRAGE_UNAVAILABLE);
+    if (!R.queenBarrageTargets(queen, state.board).length) throw E.gameError(REASON.NO_TARGET);
+    var price = D.itemSpec(chapter, 'QUEEN_BARRAGE').cost;
+    if (state.gold < price) {
+      throw E.gameError(REASON.INSUFFICIENT_GOLD, { need: price, have: state.gold });
+    }
+    state.gold -= price;
+    var res = C.queenBarrage(state.board, queen, level, chapter);
+    res.killed.forEach(function (k) { SH.vampireGain(state, k.kind); });
+    state.stats.kills += res.killed.length;
+    var greedyRewards = C.grantGreedyKills(state, res.killed);
+    var bossTransform = null;
+    if (chapter === 2) {
+      var killedBoss = res.killed.filter(function (k) { return k.kind === KIND.ZOMBIE_CAPTAIN; })[0];
+      bossTransform = BOSS.afterDamage(state, killedBoss);
+    }
+    var fin = finalizePlayerAction(state);
+    return {
+      queen: { row: queen.row, col: queen.col },
+      price: price,
+      killed: res.killed,
+      events: res.events,
+      lost: [],
+      bossTransform: bossTransform,
+      greedyRewards: greedyRewards,
+      timePaused: fin.timePaused,
+      ended: fin.ended
     };
   }
 
   // 移动；若兵到行 8 → 返回 { needsPromotion: pawn }，不结束回合、不推进僵尸
   function playerMoveAction(state, fromPos, toPos) {
     ensurePlayerTurn(state);
+    if (getKnightChain(state)) throw E.gameError(REASON.KNIGHT_CHAIN_LOCKED);
     var piece = B.getCell(state.board, fromPos.row, fromPos.col);
     if (!piece || piece.owner !== OWNER.PLANT) throw E.gameError(REASON.NOT_OWN_PIECE);
     var level = state.species.level[piece.kind];
@@ -101,29 +237,41 @@
     piece.col = toPos.col;
     B.setCell(state.board, toPos.row, toPos.col, piece);
     if (piece.kind === KIND.PAWN && piece.row === D.PROMOTION_ROW) {
-      return { needsPromotion: piece, ended: false };
+      return { needsPromotion: piece, ended: false, timePaused: false };
     }
-    return { needsPromotion: null, ended: finalizePlayerAction(state) };
+    var finMove = finalizePlayerAction(state);
+    return { needsPromotion: null, ended: finMove.ended, timePaused: finMove.timePaused };
   }
 
   function playerSkipAction(state) {
     ensurePlayerTurn(state);
-    return { ended: finalizePlayerAction(state) };
+    clearKnightChain(state);
+    return finalizePlayerAction(state);
   }
 
   // 升变完成：落子后立即结束玩家行动（僵尸回合在升变后才结算）
   function finishPromotion(state, pawn, targetKind, dest) {
     var level = state.species.level[targetKind];
     var newPiece = PR.promote(state.board, pawn, targetKind, dest, level, chapterOf(state));
-    var ended = finalizePlayerAction(state);
-    return { piece: newPiece, ended: ended };
+    var fin = finalizePlayerAction(state);
+    return { piece: newPiece, ended: fin.ended, timePaused: fin.timePaused };
   }
 
   function finalizePlayerAction(state) {
     state.playerActed = true;
-    if (checkEndOfLevel(state)) return true;
+    clearKnightChain(state);
+    if (checkEndOfLevel(state)) {
+      if (state.chapterState) state.chapterState.timeBombArmed = false;
+      return { ended: true, timePaused: false };
+    }
+    if (state.chapterState && state.chapterState.timeBombArmed) {
+      state.chapterState.timeBombArmed = false;
+      state.playerActed = false;
+      state.phase = PHASE.PLAYER_TURN;
+      return { ended: false, timePaused: true };
+    }
     state.phase = PHASE.ZOMBIE_TURN;
-    return false;
+    return { ended: false, timePaused: false };
   }
 
   // —— NPC 回合 ——
@@ -155,6 +303,13 @@
   // 玩家回合可行动植物（供高亮/无可行动提示；第一章王不计）
   function listActionablePlants(state) {
     if (state.phase !== PHASE.PLAYER_TURN || state.playerActed) return [];
+    var chain = getKnightChain(state);
+    if (chain) {
+      var chained = B.getCell(state.board, chain.row, chain.col);
+      var chainedLv = state.species.level[KIND.KNIGHT];
+      return R.playerAttackTargets(chained, state.board, chainedLv, chapterOf(state)).length
+        ? [{ row: chained.row, col: chained.col }] : [];
+    }
     var out = [];
     var chapter = chapterOf(state);
     B.listPieces(state.board).forEach(function (p) {
@@ -190,6 +345,8 @@
     state.firstStrikeActive = false;
     state.playerActed = false;
     state.result = null;
+    if (state.chapterState) state.chapterState.timeBombArmed = false;
+    clearKnightChain(state);
     return { income: income, finished: false };
   }
 
@@ -227,6 +384,8 @@
     state.firstStrikeActive = false;
     state.playerActed = false;
     state.result = null;
+    if (state.chapterState) state.chapterState.timeBombArmed = false;
+    clearKnightChain(state);
   }
 
   // 存活植物清算：按购入价 50%（不含王、不含升级投入），仅第二章
@@ -254,9 +413,13 @@
     applyPreChoice: applyPreChoice,
     startWave: startWave,
     playerAttackAction: playerAttackAction,
+    queenBarrageAction: queenBarrageAction,
     playerMoveAction: playerMoveAction,
     playerSkipAction: playerSkipAction,
     finishPromotion: finishPromotion,
+    getKnightChain: getKnightChain,
+    clearKnightChain: clearKnightChain,
+    endKnightChainByRemoval: endKnightChainByRemoval,
     runZombieTurnStep: runZombieTurnStep,
     checkEndOfLevel: checkEndOfLevel,
     listActionablePlants: listActionablePlants,
