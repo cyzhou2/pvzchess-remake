@@ -512,6 +512,10 @@
       if (!state || !ui) return;
       if (ui.locked || ui.transitioning || replay.isActive() || UI.isModalOpen()) return;
       if (kind === KIND.KING) {
+        if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) {
+          putDownHeldPlant();
+          return;
+        }
         if (R.findKing(state.board)) {
           setMessage('王镇守底线：不能攻击、移动或被铲除。', 'info');
           return;
@@ -1672,7 +1676,24 @@
     }
 
     function tryPlacePlant(sq) {
+      var cell = B.getCell(state.board, sq.row, sq.col);
+      if (cell && cell.owner === D.OWNER.PLANT && cell.kind === KIND.KING && ui.pendingKind) {
+        putDownHeldPlant();
+        return;
+      }
       dropPlantAt(ui.pendingKind, sq);
+    }
+
+    // 手上捏着非王兵种时点到王：自动把兵种放下（取消种植）
+    function putDownHeldPlant() {
+      if (!ui || !ui.pendingKind) return false;
+      var held = ui.pendingKind;
+      cancelModeSilent();
+      clearSelection();
+      sfx('click');
+      setMessage('已放下【' + UI.kindLabel(held) + '】：取消种植。', 'info');
+      refreshAll();
+      return true;
     }
 
     function startPlantDrag(kind, e) {

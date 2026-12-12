@@ -758,3 +758,47 @@ html, body {
   .bean-slot { min-height: 34px; }
   .st-stat { display: none; }
 }
+
+/* —— 横版：棋盘在左，主操作面板在右 —— */
+@media (orientation: landscape) {
+  .battle-main {
+    flex-direction: row;
+    align-items: stretch;
+    max-width: none;
+    margin: 0;
+    gap: 10px;
+    padding: 2px 10px calc(6px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
+  }
+  .board-col {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    justify-items: center;
+    align-content: stretch;
+    row-gap: 6px;
+  }
+  .board-wrap {
+    height: 100%;
+    width: auto;
+    max-width: 100%;
+    max-height: 100%;
+    aspect-ratio: 1 / 1;
+  }
+  .battle-message {
+    display: -webkit-box;
+    max-width: none;
+  }
+  .battle-bottom {
+    flex: 0 0 auto;
+    width: min(44vw, 400px);
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid rgba(255, 233, 168, 0.14);
+    border-radius: 12px;
+    padding: 8px;
+  }
+}
