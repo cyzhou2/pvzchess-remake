@@ -54,6 +54,13 @@ function throwsReason(fn, reason) {
 const fixedRand = (v) => () => v;
 
 // —— 配置 ——
+test('第二章无需通关第一章即可挑战，后续章节仍按上一章解锁', () => {
+  assert.strictEqual(STORE.isChapterUnlocked({ chaptersCleared: {} }, 1), true);
+  assert.strictEqual(STORE.isChapterUnlocked({ chaptersCleared: {} }, 2), true);
+  assert.strictEqual(STORE.isChapterUnlocked({ chaptersCleared: {} }, 3), false);
+  assert.strictEqual(STORE.isChapterUnlocked({ chaptersCleared: { 2: true } }, 3), true);
+});
+
 test('第二章配置：4300 金币、20 天、植物数值与目标数', () => {
   assert.strictEqual(D.initialGold(2), 4300);
   assert.strictEqual(D.totalLevels(2), 20);
@@ -317,14 +324,16 @@ test('第二章兵：目标数 1/2/3，L4 可前移一格', () => {
   assert.strictEqual(s3.species.level[K.PAWN], 1);
 });
 
-test('第二章象：L1 无穿透且反冲，L2 射线穿透/近战无反冲，L3 四向齐射', () => {
+test('第二章象：L1 射线穿透且反冲，L2 穿透/近战无反冲，L3 四向齐射', () => {
   const s = ch2State();
   const bishop1 = put(s, K.BISHOP, 4, 4);
   put(s, K.ZOMBIE_CREW, 5, 5);
-  const far = put(s, K.ZOMBIE_CREW, 6, 6);
+  put(s, K.ZOMBIE_CREW, 6, 6);
+  assert.strictEqual(R.playerAttackTargets(bishop1, s.board, 1, 2).length, 2);
   const r1 = C.playerAttack(s.board, bishop1, 1, [{ row: 5, col: 5 }], { chapter: 2 });
-  assert.strictEqual(r1.killed.length, 1);
-  assert.strictEqual(B.getCell(s.board, 6, 6), far);
+  assert.strictEqual(r1.killed.length, 2);
+  assert.strictEqual(B.getCell(s.board, 6, 6), null);
+  assert.ok(r1.events.some((e) => e.type === 'beam' && e.mode === 'bishop'));
   assert.deepStrictEqual({ row: bishop1.row, col: bishop1.col }, { row: 3, col: 3 });
 
   const s2 = ch2State();
@@ -461,13 +470,23 @@ test('第二章行动顺序、船员范围与智商威望', () => {
   assert.strictEqual(AI.onlineProbability(crew, s.board), 5);
 });
 
-test('第二章刀手连走两步；枪手在线跳过；警卫只走两步', () => {
+test('第二章刀手攻击或移动二选一；枪手在线跳过；警卫只走两步', () => {
   const s = ch2State();
   ST.placeKing(s, 1, 1);
   const saber = put(s, K.ZOMBIE_SABER, 6, 4);
   const saberEvents = AI.actZombieChapter2(s, saber, true, fixedRand(0));
-  assert.strictEqual(saberEvents.length, 2);
-  assert.ok(saberEvents.every((e) => e.action === 'move'));
+  assert.strictEqual(saberEvents.length, 1);
+  assert.strictEqual(saberEvents[0].action, 'move');
+
+  const sAttack = ch2State();
+  const plant = put(sAttack, K.PAWN, 5, 2);
+  const saber2 = put(sAttack, K.ZOMBIE_SABER, 6, 4);
+  const saberAttack = AI.actZombieChapter2(sAttack, saber2, true, fixedRand(0));
+  assert.strictEqual(saberAttack.length, 1);
+  assert.strictEqual(saberAttack[0].action, 'attack');
+  assert.strictEqual(B.getCell(sAttack.board, 5, 2), null);
+  assert.strictEqual(B.getCell(sAttack.board, 6, 4), saber2);
+  assert.strictEqual(plant.hp <= 0, true);
 
   const s2 = ch2State();
   ST.placeKing(s2, 1, 2);

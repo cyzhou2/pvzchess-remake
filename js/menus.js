@@ -71,7 +71,7 @@
       meta = STORE.loadMeta();
       updateSoundUI();
       if (chaptersSub) {
-        chaptersSub.textContent = '进入章节后可新建 / 打开 / 删除存档（每章 ' + STORE.SLOTS_PER_CHAPTER + ' 个槽位） · 通关一章解锁下一章';
+        chaptersSub.textContent = '进入章节后可新建 / 打开 / 删除存档（每章 ' + STORE.SLOTS_PER_CHAPTER + ' 个槽位） · 第二章可直接挑战 · 通关一章解锁下一章';
       }
       if (!chapterCards) return;
       UI.clear(chapterCards);
@@ -103,6 +103,10 @@
           var saveCount = STORE.countChapterSaves(ch.id);
           statusText = (bestLevel > 0 ? '进度：最高第 ' + bestLevel + ' 天 / ' + ch.days : '未开始') +
             ' · 存档 ' + saveCount + '/' + STORE.SLOTS_PER_CHAPTER;
+          if (ch.id === 2 && !(meta.chaptersCleared && meta.chaptersCleared[1]) && !cleared) {
+            statusText = '未通关第一章 · 难度很高 · ' + statusText;
+            statusCls += ' warn-text';
+          }
         } else {
           statusText = '内容制作中 · 敬请期待';
         }
@@ -123,6 +127,16 @@
           enterBtn.type = 'button';
           enterBtn.addEventListener('click', function () {
             sfx('click');
+            if (ch.id === 2 && !(meta.chaptersCleared && meta.chaptersCleared[1]) && !cleared) {
+              UI.confirmModal({
+                title: '难度警告 · 第二章 ' + ch.theme,
+                text: '你还没有通关第一章「草地家园」。第二章的僵尸更强、机制更多，直接挑战会非常困难。确定要现在进入第二章吗？',
+                okText: '仍要进入',
+                cancelText: '先去第一章',
+                onOk: function () { openChapterSaves(ch); }
+              });
+              return;
+            }
             openChapterSaves(ch);
           });
           actions.appendChild(enterBtn);

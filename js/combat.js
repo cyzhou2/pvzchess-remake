@@ -55,10 +55,6 @@
     }
     if (dr === 0 || dc === 0 || Math.abs(dr) !== Math.abs(dc)) throw E.gameError(REASON.NO_TARGET);
     var dmg = plantAttackAt(attacker.kind, level, 2);
-    if (level < 2) {
-      hitZombie(board, t0.row, t0.col, dmg, killed, events);
-      return { recoil: true, dr: dr, dc: dc };
-    }
     var ray = [];
     var r = attacker.row + dr;
     var c = attacker.col + dc;

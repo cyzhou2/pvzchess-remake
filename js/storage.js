@@ -56,7 +56,7 @@
   }
 
   function isChapterUnlocked(meta, chapterId) {
-    if (chapterId <= 1) return true;
+    if (chapterId <= 2) return true;
     return !!(meta.chaptersCleared && meta.chaptersCleared[chapterId - 1]);
   }
 

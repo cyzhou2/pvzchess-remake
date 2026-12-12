@@ -187,24 +187,6 @@
     return ch2MoveOne(state, zombie, online, rand).events;
   }
 
-  function ch2ActionSaber(state, zombie, online, rand) {
-    var events = [];
-    if (!online) return ch2ActionStandard(state, zombie, online, rand);
-    var attacked = false;
-    for (var step = 0; step < 2; step += 1) {
-      if (!attacked) {
-        var attack = ch2AttackEvent(state, zombie);
-        if (attack) { events.push(attack); attacked = true; continue; }
-      }
-      var move = ch2MoveOne(state, zombie, true, rand);
-      events = events.concat(move.events);
-      if (!move.alive) break;
-      if (move.events[0] && move.events[0].action === 'idle') break;
-    }
-    if (!events.length) events.push({ action: 'idle' });
-    return events;
-  }
-
   function ch2ActionGuard(state, zombie, online, rand) {
     var attack = ch2AttackEvent(state, zombie);
     if (attack) return [attack];
@@ -241,7 +223,6 @@
       return ch2QueenDive(state, zombie);
     }
     var style = D.ZOMBIES[zombie.kind].style;
-    if (style === 'saber') return ch2ActionSaber(state, zombie, online, rand);
     if (style === 'guard') return ch2ActionGuard(state, zombie, online, rand);
     if (style === 'gunner') return ch2ActionGunner(state, zombie, online, rand);
     return ch2ActionStandard(state, zombie, online, rand);

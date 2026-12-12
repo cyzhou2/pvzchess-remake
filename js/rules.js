@@ -139,7 +139,7 @@
     }
     if (kind === KIND.BISHOP) {
       if (ch === 2) {
-        var diag = raySquares(piece, board, BISHOP_DIRS, level >= 2 ? Infinity : 1);
+        var diag = raySquares(piece, board, BISHOP_DIRS, Infinity);
         if (level >= 2) diag = diag.concat(adjacentEnemies(piece, board, ROOK_DIRS));
         return dedupeSquares(diag);
       }
