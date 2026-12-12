@@ -1,4 +1,4 @@
-// data.js — 全部游戏数值与文案配置（玩法权威见 docs/01_game_design.md）
+// data.js — 全部游戏数值与文案配置（玩法权威见 docs/01_game_design.md、docs/02_chapter2_design.md）
 // 血量/攻击以整数 ×10 存储（马 3.5 → 35），避免浮点累计误差。
 (function (global) {
   'use strict';
@@ -23,7 +23,18 @@
     ZOMBIE_BISHOP: 'ZOMBIE_BISHOP',
     ZOMBIE_ROOK: 'ZOMBIE_ROOK',
     ZOMBIE_QUEEN: 'ZOMBIE_QUEEN',
-    ZOMBIE_KING: 'ZOMBIE_KING'
+    ZOMBIE_KING: 'ZOMBIE_KING',
+    // 第二章：普通船员 / 刀手警卫 / 枪手 / 特种警卫 / 水手长 / 僵尸船长
+    ZOMBIE_CREW: 'ZOMBIE_CREW',
+    ZOMBIE_CREW2: 'ZOMBIE_CREW2',
+    ZOMBIE_SABER: 'ZOMBIE_SABER',
+    ZOMBIE_SABER2: 'ZOMBIE_SABER2',
+    ZOMBIE_GUNNER: 'ZOMBIE_GUNNER',
+    ZOMBIE_GUNNER2: 'ZOMBIE_GUNNER2',
+    ZOMBIE_GUARD: 'ZOMBIE_GUARD',
+    ZOMBIE_GUARD2: 'ZOMBIE_GUARD2',
+    ZOMBIE_QM: 'ZOMBIE_QM',
+    ZOMBIE_CAPTAIN: 'ZOMBIE_CAPTAIN'
   });
 
   var OWNER = Object.freeze({ PLANT: 'PLANT', ZOMBIE: 'ZOMBIE' });
@@ -42,9 +53,19 @@
   KIND_TO_OWNER[KIND.ZOMBIE_ROOK] = OWNER.ZOMBIE;
   KIND_TO_OWNER[KIND.ZOMBIE_QUEEN] = OWNER.ZOMBIE;
   KIND_TO_OWNER[KIND.ZOMBIE_KING] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_CREW] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_CREW2] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_SABER] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_SABER2] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_GUNNER] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_GUNNER2] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_GUARD] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_GUARD2] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_QM] = OWNER.ZOMBIE;
+  KIND_TO_OWNER[KIND.ZOMBIE_CAPTAIN] = OWNER.ZOMBIE;
 
   var PHASE = Object.freeze({
-    PLACEMENT: 'PLACEMENT', // 战前：放王 / 三选一 / 商店
+    PLACEMENT: 'PLACEMENT',
     PLAYER_TURN: 'PLAYER_TURN',
     ZOMBIE_TURN: 'ZOMBIE_TURN',
     LOST: 'LOST',
@@ -52,14 +73,13 @@
   });
 
   var PRE_CHOICE = Object.freeze({
-    UPGRADE: 'UPGRADE', // 升级植物：选定兵种免费攒 1 能量
-    LAYOUT: 'LAYOUT', // 调整布局
-    FIRST_STRIKE: 'FIRST_STRIKE' // 先下手为强
+    UPGRADE: 'UPGRADE',
+    LAYOUT: 'LAYOUT',
+    FIRST_STRIKE: 'FIRST_STRIKE'
   });
 
   var MODE = Object.freeze({ CLASSIC: 'CLASSIC', ENDLESS: 'ENDLESS' });
 
-  // 方向向量（植物视角：forward = +row，向僵尸方向）
   var DIR = Object.freeze({
     FORWARD: [1, 0],
     BACKWARD: [-1, 0],
@@ -85,6 +105,16 @@
   GLYPH[KIND.ZOMBIE_ROOK] = '\u265C';
   GLYPH[KIND.ZOMBIE_QUEEN] = '\u265B';
   GLYPH[KIND.ZOMBIE_KING] = '\u265A';
+  GLYPH[KIND.ZOMBIE_CREW] = '\u265F';
+  GLYPH[KIND.ZOMBIE_CREW2] = '\u265F';
+  GLYPH[KIND.ZOMBIE_SABER] = '\u265E';
+  GLYPH[KIND.ZOMBIE_SABER2] = '\u265E';
+  GLYPH[KIND.ZOMBIE_GUNNER] = '\u265D';
+  GLYPH[KIND.ZOMBIE_GUNNER2] = '\u265D';
+  GLYPH[KIND.ZOMBIE_GUARD] = '\u265C';
+  GLYPH[KIND.ZOMBIE_GUARD2] = '\u265C';
+  GLYPH[KIND.ZOMBIE_QM] = '\u265B';
+  GLYPH[KIND.ZOMBIE_CAPTAIN] = '\u265A';
 
   var KIND_LABEL = {};
   KIND_LABEL[KIND.PAWN] = '兵';
@@ -100,8 +130,18 @@
   KIND_LABEL[KIND.ZOMBIE_ROOK] = '尸车';
   KIND_LABEL[KIND.ZOMBIE_QUEEN] = '尸后';
   KIND_LABEL[KIND.ZOMBIE_KING] = '尸王';
+  KIND_LABEL[KIND.ZOMBIE_CREW] = '普通船员';
+  KIND_LABEL[KIND.ZOMBIE_CREW2] = '普通船员·2';
+  KIND_LABEL[KIND.ZOMBIE_SABER] = '刀手警卫';
+  KIND_LABEL[KIND.ZOMBIE_SABER2] = '刀手警卫·2';
+  KIND_LABEL[KIND.ZOMBIE_GUNNER] = '枪手';
+  KIND_LABEL[KIND.ZOMBIE_GUNNER2] = '枪手·2';
+  KIND_LABEL[KIND.ZOMBIE_GUARD] = '特种警卫';
+  KIND_LABEL[KIND.ZOMBIE_GUARD2] = '特种警卫·2';
+  KIND_LABEL[KIND.ZOMBIE_QM] = '水手长';
+  KIND_LABEL[KIND.ZOMBIE_CAPTAIN] = '僵尸船长';
 
-  // 植物数值表（文档 01 第 3 节）
+  // —— 第一章植物数值表（文档 01 第 3 节） ——
   var PLANTS = {};
   PLANTS[KIND.PAWN] = { attack: 10, hp: 10, cost: 100, maxCount: 8, upgradeEnergy: [1, 2, 3], maxLevel: 4 };
   PLANTS[KIND.KNIGHT] = { attack: 30, hp: 35, cost: 200, maxCount: 2, upgradeEnergy: [3, 3, 3], maxLevel: 4 };
@@ -110,7 +150,30 @@
   PLANTS[KIND.QUEEN] = { attack: 100, hp: 90, cost: 900, maxCount: 1, upgradeEnergy: [9], maxLevel: 2 };
   PLANTS[KIND.KING] = { attack: 0, hp: 0, cost: 0, maxCount: 1, upgradeEnergy: [], maxLevel: 1 };
 
-  // 每级攻击目标数（文档 01 第 3.3 节）
+  // 逐级数值（第一章沿用原公式：非后/王每级 +1 攻 / +1 血，最多累计两级）
+  var PLANT_LEVELS = { 1: {}, 2: {} };
+  PLANT_LEVELS[1][KIND.PAWN] = { attack: [10, 20, 30, 30], hp: [10, 20, 30, 30] };
+  PLANT_LEVELS[1][KIND.KNIGHT] = { attack: [30, 40, 50, 50], hp: [35, 45, 55, 55] };
+  PLANT_LEVELS[1][KIND.BISHOP] = { attack: [35, 45, 55, 55], hp: [40, 50, 60, 60] };
+  PLANT_LEVELS[1][KIND.ROOK] = { attack: [50, 60, 70, 70], hp: [50, 60, 70, 70] };
+  PLANT_LEVELS[1][KIND.QUEEN] = { attack: [100, 100], hp: [90, 90] };
+  PLANT_LEVELS[1][KIND.KING] = { attack: [0], hp: [0] };
+
+  // —— 第二章植物数值表 ——
+  var CH2_PLANTS = {};
+  CH2_PLANTS[KIND.PAWN] = { cost: 150, maxCount: 8, upgradeEnergy: [2, 2, 2], maxLevel: 4 };
+  CH2_PLANTS[KIND.KNIGHT] = { cost: 300, maxCount: 2, upgradeEnergy: [4, 4, 4], maxLevel: 4 };
+  CH2_PLANTS[KIND.BISHOP] = { cost: 350, maxCount: 2, upgradeEnergy: [4, 4, 4], maxLevel: 4 };
+  CH2_PLANTS[KIND.ROOK] = { cost: 450, maxCount: 2, upgradeEnergy: [6, 6, 6], maxLevel: 4 };
+  CH2_PLANTS[KIND.QUEEN] = { cost: 850, maxCount: 1, upgradeEnergy: [8, 8], maxLevel: 3 };
+  CH2_PLANTS[KIND.KING] = { cost: 0, maxCount: 1, upgradeEnergy: [2, 2, 2], maxLevel: 4 };
+  PLANT_LEVELS[2][KIND.PAWN] = { attack: [20, 20, 30, 30], hp: [10, 20, 40, 40] };
+  PLANT_LEVELS[2][KIND.KNIGHT] = { attack: [30, 30, 30, 40], hp: [40, 50, 60, 60] };
+  PLANT_LEVELS[2][KIND.BISHOP] = { attack: [40, 45, 45, 55], hp: [30, 30, 40, 40] };
+  PLANT_LEVELS[2][KIND.ROOK] = { attack: [70, 70, 80, 85], hp: [45, 50, 60, 75] };
+  PLANT_LEVELS[2][KIND.QUEEN] = { attack: [90, 90, 120], hp: [90, 90, 100] };
+  PLANT_LEVELS[2][KIND.KING] = { attack: [20, 30, 50, 50], hp: [10, 20, 30, 30] };
+
   var TARGET_COUNTS = {};
   TARGET_COUNTS[KIND.PAWN] = [1, 2, 3, 3];
   TARGET_COUNTS[KIND.KNIGHT] = [1, 2, 4, 4];
@@ -119,25 +182,53 @@
   TARGET_COUNTS[KIND.QUEEN] = [1, 1];
   TARGET_COUNTS[KIND.KING] = [0];
 
-  // 兵攻击方向逐级解锁（攻击距离恒为一格；dr 为"前"，实际乘 forwardDir）
+  // 第二章目标数（象为穿透/齐射特殊处理，车为冲刺单目标）
+  var CH2_TARGET_COUNTS = {};
+  CH2_TARGET_COUNTS[KIND.PAWN] = [1, 2, 3, 3];
+  CH2_TARGET_COUNTS[KIND.KNIGHT] = [1, 2, 4, 8];
+  CH2_TARGET_COUNTS[KIND.BISHOP] = [1, 99, 99, 99];
+  CH2_TARGET_COUNTS[KIND.ROOK] = [1, 1, 1, 1];
+  CH2_TARGET_COUNTS[KIND.QUEEN] = [1, 2, 2];
+  CH2_TARGET_COUNTS[KIND.KING] = [1, 1, 1, 1];
+
+  // 兵攻击方向逐级解锁（第一章；dr 为"前"，实际乘 forwardDir）
   var PAWN_ATTACK_DIRS = {
     1: [[1, -1], [1, 1]],
     2: [[1, -1], [1, 1], [1, 0]],
     3: [[1, -1], [1, 1], [1, 0], [0, -1], [0, 1]],
     4: [[1, -1], [1, 1], [1, 0], [0, -1], [0, 1]]
   };
+  // 第二章兵：始终只有左前 / 正前 / 右前三个方向，目标数逐级 1/2/3/3
+  var CH2_PAWN_ATTACK_DIRS = {
+    1: [[1, -1], [1, 0], [1, 1]],
+    2: [[1, -1], [1, 0], [1, 1]],
+    3: [[1, -1], [1, 0], [1, 1]],
+    4: [[1, -1], [1, 0], [1, 1]]
+  };
 
-  // 僵尸数值表（文档 01 第 8-9 节）
+  // —— 第一章僵尸数值表 ——
   var ZOMBIES = {};
-  ZOMBIES[KIND.ZOMBIE_PAWN] = { attack: 10, hp: 10, move: 'pawn', iqBase: 0, iqPrestige: 0, special: null };
-  ZOMBIES[KIND.ZOMBIE_PAWN2] = { attack: 10, hp: 10, move: 'pawn', iqBase: 0, iqPrestige: 0, special: 'knockback' };
-  ZOMBIES[KIND.ZOMBIE_KNIGHT] = { attack: 30, hp: 35, move: 'knight', iqBase: 30, iqPrestige: 20, special: null };
-  ZOMBIES[KIND.ZOMBIE_BISHOP] = { attack: 35, hp: 40, move: 'bishop', iqBase: 40, iqPrestige: 30, special: null };
-  ZOMBIES[KIND.ZOMBIE_ROOK] = { attack: 50, hp: 50, move: 'rook', iqBase: 60, iqPrestige: 50, special: null };
-  ZOMBIES[KIND.ZOMBIE_QUEEN] = { attack: 100, hp: 90, move: 'queen', iqBase: 80, iqPrestige: 70, special: null };
-  ZOMBIES[KIND.ZOMBIE_KING] = { attack: 0, hp: 500, move: 'king_cn', iqBase: 90, iqPrestige: 80, special: 'slay' };
+  ZOMBIES[KIND.ZOMBIE_PAWN] = { attack: 10, hp: 10, move: 'pawn', iqBase: 0, iqPrestige: 0, rank: 0, chapter: 1, level: 1, special: null };
+  ZOMBIES[KIND.ZOMBIE_PAWN2] = { attack: 10, hp: 10, move: 'pawn', iqBase: 0, iqPrestige: 0, rank: 1, chapter: 1, level: 2, special: 'knockback' };
+  ZOMBIES[KIND.ZOMBIE_KNIGHT] = { attack: 30, hp: 35, move: 'knight', iqBase: 30, iqPrestige: 20, rank: 2, chapter: 1, level: 1, special: null };
+  ZOMBIES[KIND.ZOMBIE_BISHOP] = { attack: 35, hp: 40, move: 'bishop', iqBase: 40, iqPrestige: 30, rank: 3, chapter: 1, level: 1, special: null };
+  ZOMBIES[KIND.ZOMBIE_ROOK] = { attack: 50, hp: 50, move: 'rook', iqBase: 60, iqPrestige: 50, rank: 4, chapter: 1, level: 1, special: null };
+  ZOMBIES[KIND.ZOMBIE_QUEEN] = { attack: 100, hp: 90, move: 'queen', iqBase: 80, iqPrestige: 70, rank: 5, chapter: 1, level: 1, special: null };
+  ZOMBIES[KIND.ZOMBIE_KING] = { attack: 0, hp: 500, move: 'king_cn', iqBase: 90, iqPrestige: 80, rank: 6, chapter: 1, level: 1, special: 'slay' };
 
-  // 20 关固定布局（文档 01 第 14 节）
+  // —— 第二章僵尸数值表（1/2 级） ——
+  ZOMBIES[KIND.ZOMBIE_CREW] = { attack: 10, hp: 20, move: 'pawn', iqBase: 5, iqPrestige: 5, rank: 0, chapter: 2, level: 1, style: 'crew', special: null };
+  ZOMBIES[KIND.ZOMBIE_CREW2] = { attack: 20, hp: 35, move: 'pawn', iqBase: 5, iqPrestige: 5, rank: 1, chapter: 2, level: 2, style: 'crew', special: null };
+  ZOMBIES[KIND.ZOMBIE_SABER] = { attack: 30, hp: 35, move: 'knight', iqBase: 20, iqPrestige: 20, rank: 2, chapter: 2, level: 1, style: 'saber', special: null };
+  ZOMBIES[KIND.ZOMBIE_SABER2] = { attack: 40, hp: 45, move: 'knight', iqBase: 20, iqPrestige: 20, rank: 3, chapter: 2, level: 2, style: 'saber', special: null };
+  ZOMBIES[KIND.ZOMBIE_GUNNER] = { attack: 35, hp: 40, move: 'bishop', iqBase: 25, iqPrestige: 25, rank: 4, chapter: 2, level: 1, style: 'gunner', special: null };
+  ZOMBIES[KIND.ZOMBIE_GUNNER2] = { attack: 50, hp: 50, move: 'bishop', iqBase: 25, iqPrestige: 25, rank: 5, chapter: 2, level: 2, style: 'gunner', special: null };
+  ZOMBIES[KIND.ZOMBIE_GUARD] = { attack: 50, hp: 45, move: 'rook', iqBase: 50, iqPrestige: 50, rank: 6, chapter: 2, level: 1, style: 'guard', special: null };
+  ZOMBIES[KIND.ZOMBIE_GUARD2] = { attack: 70, hp: 60, move: 'rook', iqBase: 50, iqPrestige: 50, rank: 7, chapter: 2, level: 2, style: 'guard', special: null };
+  ZOMBIES[KIND.ZOMBIE_QM] = { attack: 130, hp: 110, move: 'queen', iqBase: 80, iqPrestige: 80, rank: 8, chapter: 2, level: 0, style: 'dive', special: 'dive' };
+  ZOMBIES[KIND.ZOMBIE_CAPTAIN] = { attack: 200, hp: 450, move: 'none', iqBase: 90, iqPrestige: 90, rank: 9, chapter: 2, level: 0, style: 'boss', special: 'boss' };
+
+  // —— 第一章 20 关固定布局 ——
   function pawns(row, from, count) {
     var out = [];
     for (var i = 0; i < count; i += 1) {
@@ -187,7 +278,38 @@
   ];
   var TOTAL_LEVELS = LEVELS.length - 1;
 
-  // 道具（文档 01 第 13 节）
+  // —— 第二章 20 天布局 ——
+  function pick(rand, a, b) { return rand() < 0.5 ? a : b; }
+  function ch2LevelLayout(level, rand) {
+    rand = rand || Math.random;
+    if (level === 20) return [zs(KIND.ZOMBIE_CAPTAIN, 8, 5)];
+    var tier2 = level >= 11;
+    var base = tier2 ? level - 10 : level;
+    var CREW = tier2 ? KIND.ZOMBIE_CREW2 : KIND.ZOMBIE_CREW;
+    var SABER = tier2 ? KIND.ZOMBIE_SABER2 : KIND.ZOMBIE_SABER;
+    var GUNNER = tier2 ? KIND.ZOMBIE_GUNNER2 : KIND.ZOMBIE_GUNNER;
+    var GUARD = tier2 ? KIND.ZOMBIE_GUARD2 : KIND.ZOMBIE_GUARD;
+    var out = [];
+    if (base <= 4) {
+      for (var i = 0; i < base * 2; i += 1) out.push(zs(CREW, 8, 1 + i));
+      return out;
+    }
+    for (var c = 1; c <= 8; c += 1) out.push(zs(CREW, 7, c));
+    if (base === 5) out.push(zs(SABER, 8, pick(rand, 2, 7)));
+    if (base >= 6) { out.push(zs(SABER, 8, 2)); out.push(zs(SABER, 8, 7)); }
+    if (base === 7) out.push(zs(GUNNER, 8, pick(rand, 3, 6)));
+    if (base >= 8) { out.push(zs(GUNNER, 8, 3)); out.push(zs(GUNNER, 8, 6)); }
+    if (base === 9) out.push(zs(GUARD, 8, pick(rand, 1, 8)));
+    if (base >= 10) {
+      out.push(zs(GUARD, 8, 1));
+      out.push(zs(GUARD, 8, 8));
+      out.push({ kind: KIND.ZOMBIE_QM, row: 8, col: 4, canDive: true });
+    }
+    return out;
+  }
+  var CH2_TOTAL_LEVELS = 20;
+
+  // —— 第一章道具 ——
   var ITEMS = {
     SUPER_POTION: { id: 'SUPER_POTION', name: '超能药水', cost: 900, desc: '选定兵种瞬间满级' },
     GOLD_GAINER: { id: 'GOLD_GAINER', name: '金币人', cost: 400, desc: '每波结束 +50 金币' },
@@ -198,7 +320,21 @@
     VAMPIRE_BOOK: { id: 'VAMPIRE_BOOK', name: '吸血书', cost: 1000, desc: '每级 +10% 金币转化率，满 5 级（仅无尽）' }
   };
 
-  // 经济系数
+  // —— 第二章道具 ——
+  var CH2_ITEMS = {
+    SUPER_POTION: { id: 'SUPER_POTION', name: '满级药水', cost: 450, desc: '选定兵种瞬间满级（可对王使用）' },
+    GOLD_GAINER: { id: 'GOLD_GAINER', name: '金币人', cost: 550, desc: '每波结束 +50 金币；点击需二次确认' },
+    GOLD_GAINER_PLUS: { id: 'GOLD_GAINER_PLUS', name: '金币人 PLUS', cost: 1000, desc: '每波结束 +100 金币；点击需二次确认' },
+    SHOVEL_WOOD: { id: 'SHOVEL_WOOD', name: '木铲', cost: 150, uses: 4, desc: '最多铲除 4 个植物，返还半价' },
+    SHOVEL_IRON: { id: 'SHOVEL_IRON', name: '铁铲', cost: 250, uses: 8, desc: '最多铲除 8 个植物，返还半价' },
+    SHOVEL_GOLD: { id: 'SHOVEL_GOLD', name: '金铲', cost: 600, uses: Infinity, goldKills: 2, desc: '无限铲植物；可强杀 2 个非后/非王僵尸' },
+    TRAP: { id: 'TRAP', name: '地板陷阱', cost: 200, desc: '随机埋在 6-8 行；踩中即死，最多 1 个' },
+    STEEL_ARM: { id: 'STEEL_ARM', name: '钢铁之臂', cost: 300, desc: '装备植物免疫伤害；场上最多 2 个' },
+    CART: { id: 'CART', name: '小推车', cost: 200, desc: '清除一列僵尸；第 20 天禁用' },
+    CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸；开局赠送一次' }
+  };
+
+  // 经济系数（共用部分）
   var ECONOMY = Object.freeze({
     ENERGY_PRICE_BASE: 50,
     SELL_REFUND_RATIO: 0.5,
@@ -215,14 +351,89 @@
     SCORE_WIN_BONUS: 5000
   });
 
-  // 章节：第一至第五章；第一章 20 天已开放，其余留白（解锁链已实现）
+  var CH2_ECONOMY = Object.freeze(Object.assign({}, ECONOMY, {
+    INITIAL_GOLD: 4300,
+    STEEL_ARM_REFUND: 300,
+    STEEL_ARM_MAX: 2,
+    BOSS_MAX_HP: 450,
+    BOSS_SUMMON_COST: 75,
+    BOSS_SUMMON_WAVES: 6,
+    BOSS_SUMMON_COUNT: 6,
+    TRAP_BOSS_DAMAGE: 150
+  }));
+
   var CHAPTERS = [
-    { id: 1, name: '第一章', theme: '白天 · 前院草坪', days: 20, playable: true, desc: '经典 20 天冒险：8×8 棋盘，守住白方王。' },
-    { id: 2, name: '第二章', theme: '黑夜 · 墓园', days: 20, playable: false, desc: '未制作' },
-    { id: 3, name: '第三章', theme: '泳池 · 后院', days: 20, playable: false, desc: '未制作' },
-    { id: 4, name: '第四章', theme: '迷雾 · 沼泽', days: 20, playable: false, desc: '未制作' },
-    { id: 5, name: '第五章', theme: '屋顶 · 决战', days: 20, playable: false, desc: '未制作' }
+    {
+      id: 1, name: '第一章', theme: '草地家园', days: 20, playable: true,
+      desc: '经典 20 天冒险：8×8 棋盘，守住白方王。',
+      initialGold: 4000
+    },
+    {
+      id: 2, name: '第二章', theme: '激情轮船', days: 20, playable: true,
+      desc: '登上被感染的轮船，在甲板上迎战船员僵尸与僵尸船长。',
+      initialGold: 4300
+    },
+    { id: 3, name: '第三章', theme: '幽静森林', days: 20, playable: false, desc: '未制作' },
+    { id: 4, name: '第四章', theme: '死亡城市', days: 20, playable: false, desc: '未制作' },
+    { id: 5, name: '第五章', theme: '黑暗田园', days: 20, playable: false, desc: '未制作' }
   ];
+
+  // 章节剧情：进入章节与通关时展示
+  var STORY = {
+    1: {
+      opening: '僵尸，瘟疫爆发了，你们在坚守最后的城市。你的目标是带领手下的一队人守住正门，你能坚持20天吗？',
+      ending: ''
+    },
+    2: {
+      opening: '草地家园的硝烟未散，残余僵尸抢下一艘轮船，妄图从海路逃窜。\n我方主力追至码头，强行登船。甲板之下，被感染的船员正成群涌出——\n这一战，退无可退。',
+      ending: '船长的最后一波召唤被击溃，海面恢复平静。\n主角团走下舷梯，踏上下一段旅程……'
+    }
+  };
+
+  // —— 章节通用读取 ——
+  function chapterOf(chapter) { return chapter === 2 ? 2 : 1; }
+  function plantSpec(chapter, kind) {
+    return chapterOf(chapter) === 2 ? CH2_PLANTS[kind] : PLANTS[kind];
+  }
+  function plantLevelStats(chapter, kind, level) {
+    var table = PLANT_LEVELS[chapterOf(chapter)][kind];
+    var idx = Math.max(0, Math.min(table.attack.length - 1, (level || 1) - 1));
+    return { attack: table.attack[idx], hp: table.hp[idx] };
+  }
+  function plantMaxLevel(chapter, kind) { return plantSpec(chapter, kind).maxLevel; }
+  function targetCounts(chapter, kind) {
+    return chapterOf(chapter) === 2 ? CH2_TARGET_COUNTS[kind] : TARGET_COUNTS[kind];
+  }
+  function pawnAttackDirs(chapter, level) {
+    var table = chapterOf(chapter) === 2 ? CH2_PAWN_ATTACK_DIRS : PAWN_ATTACK_DIRS;
+    return table[level] || table[1];
+  }
+  function itemsForChapter(chapter) { return chapterOf(chapter) === 2 ? CH2_ITEMS : ITEMS; }
+  function itemSpec(chapter, itemId) { return itemsForChapter(chapter)[itemId] || null; }
+  function economyForChapter(chapter) { return chapterOf(chapter) === 2 ? CH2_ECONOMY : ECONOMY; }
+  function initialGold(chapter) {
+    return chapterOf(chapter) === 2 ? CH2_ECONOMY.INITIAL_GOLD : INITIAL_GOLD;
+  }
+  function totalLevels(chapter) { return chapterOf(chapter) === 2 ? CH2_TOTAL_LEVELS : TOTAL_LEVELS; }
+  function buildLevel(chapter, level, rand) {
+    if (chapterOf(chapter) === 2) return ch2LevelLayout(level, rand);
+    return LEVELS[level] || [];
+  }
+  function chapterConfig(chapter) {
+    var ch = CHAPTERS[Math.max(0, Math.min(4, (chapter || 1) - 1))];
+    return {
+      id: ch.id,
+      theme: ch.theme,
+      plants: chapterOf(chapter) === 2 ? CH2_PLANTS : PLANTS,
+      plantLevels: PLANT_LEVELS[chapterOf(chapter)],
+      targetCounts: chapterOf(chapter) === 2 ? CH2_TARGET_COUNTS : TARGET_COUNTS,
+      items: itemsForChapter(chapter),
+      economy: economyForChapter(chapter),
+      initialGold: initialGold(chapter),
+      totalLevels: totalLevels(chapter),
+      story: STORY[ch.id] || { opening: '', ending: '' }
+    };
+  }
 
   var GAME_NAME = '植物大战僵尸国际象棋版';
 
@@ -243,15 +454,36 @@
     GLYPH: GLYPH,
     KIND_LABEL: KIND_LABEL,
     PLANTS: PLANTS,
+    CH2_PLANTS: CH2_PLANTS,
+    PLANT_LEVELS: PLANT_LEVELS,
     TARGET_COUNTS: TARGET_COUNTS,
+    CH2_TARGET_COUNTS: CH2_TARGET_COUNTS,
     PAWN_ATTACK_DIRS: PAWN_ATTACK_DIRS,
+    CH2_PAWN_ATTACK_DIRS: CH2_PAWN_ATTACK_DIRS,
     ZOMBIES: ZOMBIES,
     LEVELS: LEVELS,
     TOTAL_LEVELS: TOTAL_LEVELS,
+    CH2_TOTAL_LEVELS: CH2_TOTAL_LEVELS,
     ITEMS: ITEMS,
+    CH2_ITEMS: CH2_ITEMS,
     ECONOMY: ECONOMY,
+    CH2_ECONOMY: CH2_ECONOMY,
     CHAPTERS: CHAPTERS,
-    GAME_NAME: GAME_NAME
+    STORY: STORY,
+    GAME_NAME: GAME_NAME,
+    chapterOf: chapterOf,
+    plantSpec: plantSpec,
+    plantLevelStats: plantLevelStats,
+    plantMaxLevel: plantMaxLevel,
+    targetCounts: targetCounts,
+    pawnAttackDirs: pawnAttackDirs,
+    itemsForChapter: itemsForChapter,
+    itemSpec: itemSpec,
+    economyForChapter: economyForChapter,
+    initialGold: initialGold,
+    totalLevels: totalLevels,
+    buildLevel: buildLevel,
+    chapterConfig: chapterConfig
   };
 
   global.PVZ = global.PVZ || {};

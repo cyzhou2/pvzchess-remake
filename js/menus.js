@@ -56,9 +56,11 @@
     function refreshTitle() {
       meta = STORE.loadMeta();
       if (titleProgress) {
-        var cleared = meta.chaptersCleared && meta.chaptersCleared[1];
+        var clearedNames = D.CHAPTERS.filter(function (ch) {
+          return meta.chaptersCleared && meta.chaptersCleared[ch.id];
+        }).map(function (ch) { return ch.theme; });
         var bits = ['最高到达：第 ' + meta.bestDay + ' 天'];
-        if (cleared) bits.push('第一章已通关');
+        if (clearedNames.length) bits.push('已通关：' + clearedNames.join(' · '));
         if (meta.bestScore > 0) bits.push('最佳得分：' + meta.bestScore);
         titleProgress.textContent = bits.join(' · ');
       }
@@ -93,8 +95,14 @@
           statusText = '已通关 · 存档 ' + STORE.countChapterSaves(ch.id) + '/' + STORE.SLOTS_PER_CHAPTER;
           statusCls += ' cleared-text';
         } else if (ch.playable) {
-          statusText = '进度：最高第 ' + Math.min(meta.bestDay, ch.days) + ' 天 / ' + ch.days +
-            ' · 存档 ' + STORE.countChapterSaves(ch.id) + '/' + STORE.SLOTS_PER_CHAPTER;
+          var bestLevel = 0;
+          STORE.listChapterSlots(ch.id).forEach(function (s) {
+            if (!s.empty && s.level > bestLevel) bestLevel = s.level;
+          });
+          bestLevel = Math.min(bestLevel, ch.days);
+          var saveCount = STORE.countChapterSaves(ch.id);
+          statusText = (bestLevel > 0 ? '进度：最高第 ' + bestLevel + ' 天 / ' + ch.days : '未开始') +
+            ' · 存档 ' + saveCount + '/' + STORE.SLOTS_PER_CHAPTER;
         } else {
           statusText = '内容制作中 · 敬请期待';
         }
@@ -191,7 +199,7 @@
           delBtn.addEventListener('click', function () {
             UI.confirmModal({
               title: '删除存档',
-              text: '确定删除「' + ch.name + ' · 槽位 ' + slot.slot + '」的存档？此操作不可恢复。',
+              text: '确定删除「' + ch.name + ' · ' + ch.theme + ' · 槽位 ' + slot.slot + '」的存档？此操作不可恢复。',
               okText: '确认删除',
               cancelText: '取消',
               danger: true,
@@ -210,7 +218,7 @@
         }
         wrap.appendChild(row);
       });
-      UI.openModal(wrap, { title: ch.name + ' · 存档', wide: true });
+      UI.openModal(wrap, { title: ch.name + ' · ' + ch.theme + ' · 存档', wide: true });
     }
 
     // —— 按钮接线 ——

@@ -645,6 +645,34 @@ html, body {
 .strip-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .strip-text { flex: 1 1 auto; min-width: 0; font-size: 11px; line-height: 1.35; color: #f0e6c8; }
 .strip-row .btn.tiny { flex: 0 0 auto; }
+.promo-row { gap: 8px; }
+.promo-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  padding: 2px 6px 1px;
+}
+.promo-btn .promo-glyph {
+  font-family: "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", serif;
+  font-size: 23px;
+  line-height: 1.05;
+  color: #2f5c12;
+}
+.promo-btn.active { border-color: #e0a32c; background: #fff2c9; box-shadow: 0 0 0 2px rgba(224, 163, 44, 0.35); }
+.promo-btn:disabled .promo-glyph { color: #8a7a5c; }
+.promo-btn .promo-full {
+  position: absolute;
+  right: -3px;
+  top: -5px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: #b3543f;
+  color: #fff4e0;
+  font-size: 8px;
+  font-weight: 800;
+}
 .debug-select {
   font-family: inherit;
   font-size: 11px;
@@ -760,6 +788,84 @@ html, body {
 }
 
 /* —— 横版：棋盘在左，主操作面板在右 —— */
+/* —— 第二章：激情轮船（海面 / 甲板主题） —— */
+#screen-battle.ch2 {
+  background:
+    radial-gradient(circle at 50% -8%, rgba(116, 190, 214, 0.34), transparent 46%),
+    radial-gradient(circle at 10% 24%, rgba(54, 130, 160, 0.24), transparent 42%),
+    radial-gradient(circle at 92% 70%, rgba(12, 42, 58, 0.75), transparent 52%),
+    linear-gradient(170deg, #12455c 0%, #0c3043 42%, #071d29 76%, #04121a 100%);
+}
+#screen-battle.ch2::before {
+  background:
+    repeating-linear-gradient(90deg, rgba(190, 235, 255, 0.05) 0 2px, transparent 2px 54px),
+    repeating-linear-gradient(180deg, rgba(70, 140, 170, 0.2) 0 22px, rgba(28, 78, 102, 0.2) 22px 44px),
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0 2px, transparent 2px 22px);
+  border-top: 2px solid rgba(168, 226, 248, 0.14);
+  filter: saturate(0.95);
+}
+#screen-battle.ch2::after {
+  background: radial-gradient(ellipse at 50% 40%, transparent 48%, rgba(0, 8, 14, 0.45) 100%);
+}
+#screen-battle.ch2 .battle-message {
+  background: rgba(4, 20, 30, 0.6);
+  border-left-color: #3d7f9d;
+}
+#screen-battle.ch2 .action-strip {
+  background: rgba(4, 20, 30, 0.55);
+  border-color: rgba(146, 208, 232, 0.2);
+}
+#screen-battle.ch2 .species-tile {
+  background: linear-gradient(#f3ead2, #ddcba4);
+  border-color: #5c7d8c;
+}
+#screen-battle.ch2 #battle-canvas {
+  box-shadow: 0 12px 30px rgba(0, 8, 14, 0.62), 0 0 0 2px rgba(136, 202, 228, 0.22);
+}
+.hud-chip.boss { border-color: rgba(255, 122, 90, 0.55); background: rgba(74, 14, 8, 0.55); }
+.hud-chip.boss .hud-label { color: #ffbf9f; }
+.hud-chip.boss .hud-value { color: #ff8f6b; }
+.item-bar.ch2 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.item-bar.ch2 .it-name { font-size: 8.5px; letter-spacing: -0.2px; }
+.item-bar.ch2 .it-glyph { font-size: 15px; }
+.item-bar.ch2 .it-price { font-size: 8px; }
+.item-bar.ch2 .item-tile { background: linear-gradient(#f2f8fb, #dbe9ef); border-color: #5c8496; color: #17323f; }
+.item-bar.ch2 .item-tile .it-glyph { color: #1d6383; }
+.item-bar.ch2 .item-tile .it-price { color: #2a6178; }
+.item-bar.ch2 .item-tile.active { border-color: #e0a32c; background: #fff2c9; }
+.item-bar.ch2 .item-tile.armed { border-color: #d44c3c; background: #ffe9d9; }
+.item-bar.ch2 .item-tile.shovel { background: linear-gradient(#fff6dd, #f2e2b4); border-color: #b9924a; }
+.item-bar.ch2 .item-tile.shovel .it-glyph { color: #8a5a12; }
+
+@media (orientation: portrait) {
+  #screen-battle.ch2 .board-wrap {
+    width: min(100%, max(210px, calc(100dvh - 402px)));
+  }
+}
+
+/* —— 剧情弹窗 —— */
+.story-body { font-size: 14px; color: #3b2c14; }
+.story-rule {
+  height: 2px;
+  margin: 8px 0;
+  background: linear-gradient(90deg, transparent, rgba(122, 90, 46, 0.55), transparent);
+}
+.story-text {
+  margin: 6px 2px;
+  white-space: pre-line;
+  font-size: 14.5px;
+  line-height: 1.85;
+  letter-spacing: 0.3px;
+  color: #43310f;
+}
+.story-body.ch2 .story-rule { background: linear-gradient(90deg, transparent, rgba(38, 104, 132, 0.65), transparent); }
+.story-body.ch2 .story-text { color: #173747; }
+.modal-card:has(.story-body.ch2) {
+  background: linear-gradient(#eef7fa, #d7e8ee);
+  border-color: #2f6277;
+}
+.modal-card:has(.story-body.ch2) .modal-title { color: #173747; }
+
 @media (orientation: landscape) {
   .battle-main {
     flex-direction: row;

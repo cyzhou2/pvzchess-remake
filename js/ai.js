@@ -7,6 +7,7 @@
   var B = IS_NODE ? require('./board.js') : global.PVZ.board;
   var R = IS_NODE ? require('./rules.js') : global.PVZ.rules;
   var C = IS_NODE ? require('./combat.js') : global.PVZ.combat;
+  var BOSS = IS_NODE ? require('./boss.js') : global.PVZ.boss;
 
   var KIND = D.KIND;
   var OWNER = D.OWNER;
@@ -17,7 +18,17 @@
     KIND.ZOMBIE_BISHOP, KIND.ZOMBIE_ROOK, KIND.ZOMBIE_QUEEN, KIND.ZOMBIE_KING
   ];
 
+  // 第二章行动顺序：普通船员 L1/L2 → 刀手 L1/L2 → 枪手 L1/L2 → 特种警卫 L1/L2 → 水手长 → 船长
+  var CH2_ORDER = [
+    KIND.ZOMBIE_CREW, KIND.ZOMBIE_CREW2,
+    KIND.ZOMBIE_SABER, KIND.ZOMBIE_SABER2,
+    KIND.ZOMBIE_GUNNER, KIND.ZOMBIE_GUNNER2,
+    KIND.ZOMBIE_GUARD, KIND.ZOMBIE_GUARD2,
+    KIND.ZOMBIE_QM, KIND.ZOMBIE_CAPTAIN
+  ];
+
   function prestigeIndex(kind) {
+    if (D.ZOMBIES[kind] && typeof D.ZOMBIES[kind].rank === 'number') return D.ZOMBIES[kind].rank;
     return PRESTIGE_ORDER.indexOf(kind);
   }
 
@@ -130,10 +141,136 @@
     return { action: 'king_move', events: events };
   }
 
+  function ch2AttackEvent(state, zombie) {
+    var board = state.board;
+    var attacks = R.zombieAttacks(zombie, board);
+    if (!attacks.length) return null;
+    var target = pickAttackTarget(board, attacks);
+    var victim = B.getCell(board, target.row, target.col);
+    if (!victim) return null;
+    var targetKind = victim.kind;
+    var res = C.zombieAttack(board, zombie, target);
+    return {
+      action: 'attack',
+      from: { row: zombie.row, col: zombie.col },
+      target: target,
+      targetKind: targetKind,
+      damage: res.damage,
+      killed: B.snapshotPiece(res.killed),
+      hpAfter: res.killed ? 0 : victim.hp
+    };
+  }
+
+  function ch2MoveEvent(state, zombie, dest) {
+    var from = { row: zombie.row, col: zombie.col };
+    moveZombie(state.board, zombie, dest);
+    var events = [{ action: 'move', from: from, to: dest }];
+    var trap = BOSS.triggerTrapOnZombie(state, zombie);
+    if (trap) {
+      events.push(trap);
+      if (trap.transformEvent) events.push(trap.transformEvent);
+      return { events: events, alive: false };
+    }
+    return { events: events, alive: true };
+  }
+
+  function ch2MoveOne(state, zombie, online, rand) {
+    var moves = R.zombieMoves(zombie, state.board);
+    if (!moves.length) return { events: [{ action: 'idle' }], alive: true };
+    var dest = online ? pickOnlineMove(moves, state.board) : pickRandom(moves, rand);
+    return ch2MoveEvent(state, zombie, dest);
+  }
+
+  function ch2ActionStandard(state, zombie, online, rand) {
+    var attack = ch2AttackEvent(state, zombie);
+    if (attack) return [attack];
+    return ch2MoveOne(state, zombie, online, rand).events;
+  }
+
+  function ch2ActionSaber(state, zombie, online, rand) {
+    var events = [];
+    if (!online) return ch2ActionStandard(state, zombie, online, rand);
+    var attacked = false;
+    for (var step = 0; step < 2; step += 1) {
+      if (!attacked) {
+        var attack = ch2AttackEvent(state, zombie);
+        if (attack) { events.push(attack); attacked = true; continue; }
+      }
+      var move = ch2MoveOne(state, zombie, true, rand);
+      events = events.concat(move.events);
+      if (!move.alive) break;
+      if (move.events[0] && move.events[0].action === 'idle') break;
+    }
+    if (!events.length) events.push({ action: 'idle' });
+    return events;
+  }
+
+  function ch2ActionGuard(state, zombie, online, rand) {
+    var attack = ch2AttackEvent(state, zombie);
+    if (attack) return [attack];
+    if (!online) return ch2ActionStandard(state, zombie, online, rand);
+    var events = [];
+    for (var step = 0; step < 2; step += 1) {
+      var move = ch2MoveOne(state, zombie, true, rand);
+      events = events.concat(move.events);
+      if (!move.alive) break;
+      if (move.events[0] && move.events[0].action === 'idle') break;
+    }
+    return events.length ? events : [{ action: 'idle' }];
+  }
+
+  function ch2ActionGunner(state, zombie, online, rand) {
+    var attack = ch2AttackEvent(state, zombie);
+    if (attack) return [attack];
+    if (online) return [{ action: 'idle' }];
+    return ch2MoveOne(state, zombie, false, rand).events;
+  }
+
+  function ch2QueenDive(state, zombie) {
+    B.setCell(state.board, zombie.row, zombie.col, null);
+    if (state.chapterState) state.chapterState.queenDivePending = true;
+    return [{ action: 'dive', from: { row: zombie.row, col: zombie.col } }];
+  }
+
+  function actZombieChapter2(state, zombie, online, rand) {
+    if (zombie.kind === KIND.ZOMBIE_CAPTAIN) {
+      return BOSS.actBoss(state, rand);
+    }
+    var allZombies = B.listPieces(state.board).filter(function (p) { return p.owner === OWNER.ZOMBIE; });
+    if (zombie.kind === KIND.ZOMBIE_QM && zombie.canDive && allZombies.length === 1) {
+      return ch2QueenDive(state, zombie);
+    }
+    var style = D.ZOMBIES[zombie.kind].style;
+    if (style === 'saber') return ch2ActionSaber(state, zombie, online, rand);
+    if (style === 'guard') return ch2ActionGuard(state, zombie, online, rand);
+    if (style === 'gunner') return ch2ActionGunner(state, zombie, online, rand);
+    return ch2ActionStandard(state, zombie, online, rand);
+  }
+
   // NPC 全动：按行动顺序遍历所有存活僵尸
   function runZombieTurn(state, rand) {
     var board = state.board;
     var events = [];
+    if (state.chapter === 2) {
+      CH2_ORDER.forEach(function (kind) {
+        var cohort = B.listPieces(board).filter(function (p) {
+          return p.owner === OWNER.ZOMBIE && p.kind === kind;
+        });
+        cohort.forEach(function (z) {
+          var cell = B.getCell(board, z.row, z.col);
+          if (!cell || cell.id !== z.id) return;
+          var online = isOnline(z, board, rand);
+          var sub = actZombieChapter2(state, z, online, rand);
+          sub.forEach(function (evt) {
+            evt.kind = z.kind;
+            evt.id = z.id;
+            evt.online = online;
+            events.push(evt);
+          });
+        });
+      });
+      return events;
+    }
     PRESTIGE_ORDER.forEach(function (kind) {
       var cohort = B.listPieces(board).filter(function (p) {
         return p.owner === OWNER.ZOMBIE && p.kind === kind;
@@ -164,9 +301,11 @@
 
   var API = {
     PRESTIGE_ORDER: PRESTIGE_ORDER,
+    CH2_ORDER: CH2_ORDER,
     onlineProbability: onlineProbability,
     isOnline: isOnline,
     actZombie: actZombie,
+    actZombieChapter2: actZombieChapter2,
     runZombieTurn: runZombieTurn
   };
 

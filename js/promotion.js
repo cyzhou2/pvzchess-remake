@@ -18,22 +18,24 @@
     return n;
   }
 
-  function canPromote(board, pawn, targetKind) {
+  function chapterOf(piece, chapter) { return chapter || (piece && piece.chapter) || 1; }
+
+  function canPromote(board, pawn, targetKind, chapter) {
     if (!pawn || pawn.kind !== KIND.PAWN || pawn.owner !== OWNER.PLANT) return false;
     if (pawn.row !== D.PROMOTION_ROW) return false;
     if (VALID_TARGETS.indexOf(targetKind) < 0) return false;
-    return countKind(board, targetKind) < D.PLANTS[targetKind].maxCount;
+    return countKind(board, targetKind) < D.plantSpec(chapterOf(pawn, chapter), targetKind).maxCount;
   }
 
   // 马象车后全部满额时，禁止兵从行 7 移至行 8
-  function canPawnMoveToRow8(board) {
+  function canPawnMoveToRow8(board, chapter) {
     for (var i = 0; i < VALID_TARGETS.length; i += 1) {
-      if (countKind(board, VALID_TARGETS[i]) < D.PLANTS[VALID_TARGETS[i]].maxCount) return true;
+      if (countKind(board, VALID_TARGETS[i]) < D.plantSpec(chapter || 1, VALID_TARGETS[i]).maxCount) return true;
     }
     return false;
   }
 
-  function promote(board, pawn, targetKind, dest, targetLevel) {
+  function promote(board, pawn, targetKind, dest, targetLevel, chapter) {
     if (!pawn || pawn.kind !== KIND.PAWN || pawn.owner !== OWNER.PLANT) {
       throw E.gameError(REASON.INVALID_TARGET_KIND);
     }
@@ -43,11 +45,18 @@
       throw E.gameError(REASON.DEST_OUT_OF_BOUNDS);
     }
     if (B.getCell(board, dest.row, dest.col) !== null) throw E.gameError(REASON.DEST_OCCUPIED);
-    if (countKind(board, targetKind) >= D.PLANTS[targetKind].maxCount) {
+    var ch = chapterOf(pawn, chapter);
+    if (countKind(board, targetKind) >= D.plantSpec(ch, targetKind).maxCount) {
       throw E.gameError(REASON.MAX_COUNT_REACHED, { kind: targetKind });
     }
     B.setCell(board, pawn.row, pawn.col, null);
-    var newPiece = B.createPiece({ kind: targetKind, row: dest.row, col: dest.col, level: targetLevel || 1 });
+    var newPiece = B.createPiece({
+      kind: targetKind,
+      row: dest.row,
+      col: dest.col,
+      level: targetLevel || 1,
+      chapter: ch
+    });
     B.setCell(board, dest.row, dest.col, newPiece);
     return newPiece;
   }

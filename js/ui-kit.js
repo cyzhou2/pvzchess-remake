@@ -116,7 +116,17 @@
     gold_gainer_already_owned: function () { return '金币人与金币人 PLUS 合计只能持有 1 个'; },
     vampire_book_endless_only: function () { return '吸血书仅在无尽模式出售'; },
     vampire_book_at_max: function () { return '吸血书已满级'; },
-    level_out_of_range: function () { return '关卡超出范围'; }
+    level_out_of_range: function () { return '关卡超出范围'; },
+    trap_already_active: function () { return '场上已有 1 个地板陷阱，触发后才能再买'; },
+    no_empty_cell: function () { return '6-8 行没有可布置的空格'; },
+    shovel_already_owned: function () { return '已有铲子，用完或本章结束后才能买新的'; },
+    no_shovel: function () { return '没有可用的铲子'; },
+    shovel_no_uses: function () { return '铲子次数已用完'; },
+    steel_arm_limit: function () { return '钢铁之臂已达上限（场上最多 2 个）'; },
+    steel_arm_invalid_target: function () { return '只能给普通植物装备钢铁之臂（王/后不可）'; },
+    gold_kill_unavailable: function () { return '金铲强杀次数已用完'; },
+    gold_kill_forbidden: function () { return '水手长与船长不能被强杀'; },
+    cart_disabled_boss: function () { return '第 20 天船长甲板禁止使用小推车'; }
   };
 
   function reasonText(err) {

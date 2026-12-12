@@ -50,6 +50,27 @@
     beamZombie: '#b04cff'
   };
 
+  // 第二章：轮船甲板 / 海面配色
+  var DECK_COLORS = {
+    frame: '#1d4356',
+    frameDark: '#0b2430',
+    frameLight: '#3a7089',
+    whiteLight: '#d9c08b',
+    whiteDark: '#c6a970',
+    blackLight: '#8c6d48',
+    blackDark: '#785b3a',
+    boundary: 'rgba(255,236,190,0.5)',
+    coord: 'rgba(255,244,214,0.62)',
+    plank: 'rgba(70,42,18,0.28)',
+    nail: 'rgba(30,20,10,0.35)',
+    band: 'rgba(8,30,42,0.72)',
+    bandText: 'rgba(236,246,255,0.92)',
+    emblem: 'rgba(255,240,205,0.22)',
+    trapFill: 'rgba(136,84,196,0.24)',
+    trapEdge: 'rgba(186,126,255,0.95)',
+    bossHp: '#ff5c3c'
+  };
+
   function pieceById(board, id) {
     for (var r = 1; r <= D.BOARD_SIZE; r += 1) {
       for (var c = 1; c <= D.BOARD_SIZE; c += 1) {
@@ -114,13 +135,14 @@
       ctx.closePath();
     }
 
-    function drawBoardBase(now) {
+    function drawBoardBase(p, now) {
       var cs = cellSize();
-      // 木框
+      var ch2 = p.chapter === 2;
+      // 木框 / 船舷
       var grd = ctx.createLinearGradient(0, 0, size, size);
-      grd.addColorStop(0, COLORS.frameLight);
-      grd.addColorStop(0.5, COLORS.frame);
-      grd.addColorStop(1, COLORS.frameDark);
+      grd.addColorStop(0, ch2 ? DECK_COLORS.frameLight : COLORS.frameLight);
+      grd.addColorStop(0.5, ch2 ? DECK_COLORS.frame : COLORS.frame);
+      grd.addColorStop(1, ch2 ? DECK_COLORS.frameDark : COLORS.frameDark);
       ctx.fillStyle = grd;
       roundRect(0, 0, size, size, pad);
       ctx.fill();
@@ -128,15 +150,40 @@
       for (var row = 8; row >= 1; row -= 1) {
         for (var col = 1; col <= 8; col += 1) {
           var r = cellRect(row, col);
-          var light = (row + col) % 2 === 0;
+          // 国际象棋：a1 为黑格（row 1 + col 1 为奇数）
+          var light = (row + col) % 2 === 1;
           var white = row <= D.PLANT_ROW_MAX;
           var fill;
-          if (white) fill = light ? COLORS.whiteLight : COLORS.whiteDark;
-          else fill = light ? COLORS.blackLight : COLORS.blackDark;
+          if (ch2) {
+            if (white) fill = light ? DECK_COLORS.whiteLight : DECK_COLORS.whiteDark;
+            else fill = light ? DECK_COLORS.blackLight : DECK_COLORS.blackDark;
+          } else {
+            if (white) fill = light ? COLORS.whiteLight : COLORS.whiteDark;
+            else fill = light ? COLORS.blackLight : COLORS.blackDark;
+          }
           ctx.fillStyle = fill;
           ctx.fillRect(r.x, r.y, r.w, r.h);
-          // 草坪竖条纹理
-          if ((col - 1) % 2 === 0) {
+          if (ch2) {
+            // 甲板木板缝 + 铆钉
+            ctx.strokeStyle = DECK_COLORS.plank;
+            ctx.lineWidth = Math.max(1, cs * 0.018);
+            ctx.beginPath();
+            ctx.moveTo(r.x + 1, r.y + r.h - 1);
+            ctx.lineTo(r.x + r.w - 1, r.y + r.h - 1);
+            ctx.stroke();
+            var seamX = r.x + (light ? r.w * 0.34 : r.w * 0.66);
+            ctx.beginPath();
+            ctx.moveTo(seamX, r.y + 2);
+            ctx.lineTo(seamX, r.y + r.h - 2);
+            ctx.stroke();
+            ctx.fillStyle = DECK_COLORS.nail;
+            var nr = Math.max(1, cs * 0.035);
+            ctx.beginPath();
+            ctx.arc(r.x + r.w * 0.16, r.y + r.h * 0.2, nr, 0, Math.PI * 2);
+            ctx.arc(r.x + r.w * 0.84, r.y + r.h * 0.78, nr, 0, Math.PI * 2);
+            ctx.fill();
+          } else if ((col - 1) % 2 === 0) {
+            // 草坪竖条纹理
             ctx.fillStyle = 'rgba(255,255,255,0.055)';
             ctx.fillRect(r.x, r.y, r.w, r.h);
           }
@@ -144,7 +191,7 @@
       }
       // 半场分界线
       var lineY = pad + 4 * cs;
-      ctx.strokeStyle = COLORS.boundary;
+      ctx.strokeStyle = ch2 ? DECK_COLORS.boundary : COLORS.boundary;
       ctx.lineWidth = Math.max(2, cs * 0.035);
       ctx.setLineDash([cs * 0.25, cs * 0.18]);
       ctx.beginPath();
@@ -154,7 +201,7 @@
       ctx.setLineDash([]);
 
       // 坐标
-      ctx.fillStyle = COLORS.coord;
+      ctx.fillStyle = ch2 ? DECK_COLORS.coord : COLORS.coord;
       ctx.font = Math.max(8, Math.round(cs * 0.2)) + 'px "Segoe UI", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
@@ -168,20 +215,20 @@
       }
 
       // 场外标识：上方僵尸区，下方我方底线（细带 + 文字）
-      ctx.fillStyle = 'rgba(46,32,12,0.55)';
+      ctx.fillStyle = ch2 ? DECK_COLORS.band : 'rgba(46,32,12,0.55)';
       ctx.fillRect(pad, pad * 0.25, size - pad * 2, pad * 0.55);
       ctx.fillRect(pad, size - pad * 0.8, size - pad * 2, pad * 0.55);
-      ctx.fillStyle = 'rgba(255,244,214,0.9)';
+      ctx.fillStyle = ch2 ? DECK_COLORS.bandText : 'rgba(255,244,214,0.9)';
       ctx.font = '600 ' + Math.max(9, Math.round(pad * 0.75)) + 'px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('← 僵尸来袭方向 · 黑方半场 →', size / 2, pad * 0.53);
-      ctx.fillText('← 我方底线 · 白方半场 →', size / 2, size - pad * 0.53);
+      ctx.fillText(ch2 ? '← 僵尸登船方向 · 黑方甲板 →' : '← 僵尸来袭方向 · 黑方半场 →', size / 2, pad * 0.53);
+      ctx.fillText(ch2 ? '← 我方防线 · 白方甲板 →' : '← 我方底线 · 白方半场 →', size / 2, size - pad * 0.53);
 
       // 半场中线小徽标
-      ctx.fillStyle = 'rgba(40,52,20,0.16)';
+      ctx.fillStyle = ch2 ? DECK_COLORS.emblem : 'rgba(40,52,20,0.16)';
       ctx.font = 'italic 700 ' + Math.round(cs * 0.22) + 'px "Times New Roman", serif';
-      ctx.fillText('CHESS  GARDEN', size / 2, pad + 4 * cs);
+      ctx.fillText(ch2 ? 'S.S.  CHESS  ·  DECK' : 'CHESS  GARDEN', size / 2, pad + 4 * cs);
     }
 
     function fillCells(cells, fillStyle, edgeStyle, now, pulse) {
@@ -269,12 +316,12 @@
       return center(piece.row, piece.col);
     }
 
-    function drawPiece(piece, now, p) {
+    function drawPiece(piece, now, p, view) {
       var cs = cellSize();
-      var pos = pieceScreenPos(piece, now);
-      var alpha = 1;
+      var pos = view && view.pos ? view.pos : pieceScreenPos(piece, now);
+      var alpha = view && view.alpha !== undefined ? view.alpha : 1;
       var scale = 1;
-      if (piece.dead) {
+      if (!view && piece.dead) {
         var ddt = (now - (piece.deadAt || now)) / 320;
         alpha = Math.max(0, 1 - ddt);
         scale = 1 - ddt * 0.45;
@@ -282,7 +329,8 @@
       }
       var isPlant = piece.owner === D.OWNER.PLANT;
       var isKing = piece.kind === D.KIND.KING || piece.kind === D.KIND.ZOMBIE_KING;
-      var r = cs * (isKing ? 0.4 : 0.35) * scale;
+      var isBoss = piece.kind === D.KIND.ZOMBIE_CAPTAIN;
+      var r = cs * (isBoss ? 0.44 : isKing ? 0.4 : 0.35) * scale;
 
       ctx.globalAlpha = alpha;
 
@@ -300,6 +348,9 @@
       } else if (isPlant) {
         grd.addColorStop(0, COLORS.plantFill1);
         grd.addColorStop(1, COLORS.plantFill2);
+      } else if (isBoss) {
+        grd.addColorStop(0, '#ffd0ae');
+        grd.addColorStop(1, '#8c2f22');
       } else {
         grd.addColorStop(0, COLORS.zombieFill1);
         grd.addColorStop(1, COLORS.zombieFill2);
@@ -308,19 +359,34 @@
       ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
       ctx.fillStyle = grd;
       ctx.fill();
-      ctx.strokeStyle = isPlant ? (piece.kind === D.KIND.KING ? COLORS.kingStroke : COLORS.plantStroke) : (piece.kind === D.KIND.ZOMBIE_KING ? COLORS.zkingStroke : COLORS.zombieStroke);
-      ctx.lineWidth = Math.max(1.5, cs * 0.035) * (isKing ? 1.6 : 1);
+      ctx.strokeStyle = isBoss ? '#3d0f0a' :
+        (isPlant ? (piece.kind === D.KIND.KING ? COLORS.kingStroke : COLORS.plantStroke) : (piece.kind === D.KIND.ZOMBIE_KING ? COLORS.zkingStroke : COLORS.zombieStroke));
+      ctx.lineWidth = Math.max(1.5, cs * 0.035) * (isBoss ? 2 : isKing ? 1.6 : 1);
       ctx.stroke();
 
+      // 钢铁之臂外圈
+      if (piece.armored) {
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r * 1.14, 0, Math.PI * 2);
+        ctx.strokeStyle = '#c9d6e6';
+        ctx.lineWidth = Math.max(2, cs * 0.05);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r * 1.24, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(120,140,165,0.75)';
+        ctx.lineWidth = Math.max(1, cs * 0.02);
+        ctx.stroke();
+      }
+
       // 棋子字形
-      ctx.fillStyle = isPlant ? (piece.kind === D.KIND.KING ? COLORS.kingGlyph : COLORS.plantGlyph) : COLORS.zombieGlyph;
-      ctx.font = Math.round(cs * (isKing ? 0.52 : 0.46)) + 'px "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", serif';
+      ctx.fillStyle = isPlant ? (piece.kind === D.KIND.KING ? COLORS.kingGlyph : COLORS.plantGlyph) : (isBoss ? '#2b0704' : COLORS.zombieGlyph);
+      ctx.font = Math.round(cs * (isBoss ? 0.54 : isKing ? 0.52 : 0.46)) + 'px "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(D.GLYPH[piece.kind], pos.x, pos.y + cs * 0.02);
 
-      // 等级角标（植物 2 级起）
-      if (isPlant && piece.kind !== D.KIND.KING) {
+      // 等级角标（植物 2 级起；第二章王可升级）
+      if (isPlant && (piece.kind !== D.KIND.KING || p.chapter === 2)) {
         var lv = p.levelOf ? p.levelOf(piece) : 1;
         if (lv >= 2) {
           var badgeR = cs * 0.13;
@@ -339,8 +405,9 @@
         }
       }
 
-      // 二级尸兵标记
-      if (piece.kind === D.KIND.ZOMBIE_PAWN2) {
+      // 僵尸精锐标记（二级兵 / 可潜水的水手长）
+      var zcfg = !isPlant ? D.ZOMBIES[piece.kind] : null;
+      if (zcfg && zcfg.level >= 2) {
         var badgeR2 = cs * 0.12;
         var bx2 = pos.x - r * 0.72;
         var by2 = pos.y - r * 0.72;
@@ -355,21 +422,46 @@
         ctx.font = '700 ' + Math.round(cs * 0.16) + 'px "Segoe UI", sans-serif';
         ctx.fillText('2', bx2, by2 + 0.5);
       }
+      if (piece.kind === D.KIND.ZOMBIE_QM && piece.canDive) {
+        var wbR = cs * 0.12;
+        var wbx = pos.x - r * 0.72;
+        var wby = pos.y + r * 0.72;
+        ctx.beginPath();
+        ctx.arc(wbx, wby, wbR, 0, Math.PI * 2);
+        ctx.fillStyle = '#dff1ff';
+        ctx.fill();
+        ctx.strokeStyle = '#2f6f95';
+        ctx.lineWidth = Math.max(1, cs * 0.02);
+        ctx.stroke();
+        ctx.fillStyle = '#1d587a';
+        ctx.font = '700 ' + Math.round(cs * 0.15) + 'px "Microsoft YaHei", sans-serif';
+        ctx.fillText('水', wbx, wby + 0.5);
+      }
 
-      // 血条（受损时）
-      if (piece.maxHp > 0 && piece.hp < piece.maxHp) {
+      // 血条（受损时；船长常显）
+      if (piece.maxHp > 0 && (piece.hp < piece.maxHp || isBoss)) {
         var ratio = Math.max(0, piece.hp / piece.maxHp);
-        var w = cs * 0.58;
-        var h = Math.max(3, cs * 0.07);
+        var w = cs * (isBoss ? 0.72 : 0.58);
+        var h = Math.max(isBoss ? 5 : 3, cs * (isBoss ? 0.1 : 0.07));
         var x0 = pos.x - w / 2;
         var y0 = pos.y - r - h - cs * 0.06;
         ctx.fillStyle = COLORS.hpBack;
         roundRect(x0, y0, w, h, h / 2);
         ctx.fill();
-        ctx.fillStyle = ratio > 0.55 ? COLORS.hpHigh : ratio > 0.28 ? COLORS.hpMid : COLORS.hpLow;
-        if (ratio > 0) {
+        if (isBoss) {
+          ctx.fillStyle = DECK_COLORS.bossHp;
           roundRect(x0, y0, Math.max(h, w * ratio), h, h / 2);
           ctx.fill();
+          ctx.strokeStyle = 'rgba(255,226,180,0.85)';
+          ctx.lineWidth = Math.max(1, cs * 0.015);
+          roundRect(x0, y0, w, h, h / 2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = ratio > 0.55 ? COLORS.hpHigh : ratio > 0.28 ? COLORS.hpMid : COLORS.hpLow;
+          if (ratio > 0) {
+            roundRect(x0, y0, Math.max(h, w * ratio), h, h / 2);
+            ctx.fill();
+          }
         }
       }
 
@@ -383,14 +475,58 @@
 
       ctx.globalAlpha = 1;
 
-      // 高亮环
-      if (p.actionable.some(function (sq) { return sq.row === piece.row && sq.col === piece.col; }) && !piece.dead) {
-        var pulse = 0.5 + 0.35 * Math.sin(now / 300);
-        drawRingAt(piece.row, piece.col, r * 1.18, COLORS.actionable + pulse + ')', Math.max(2, cs * 0.04), 1);
+      // 高亮环（移动残影不画）
+      if (!view || !view.noRings) {
+        if (p.actionable.some(function (sq) { return sq.row === piece.row && sq.col === piece.col; }) && !piece.dead) {
+          var pulse = 0.5 + 0.35 * Math.sin(now / 300);
+          drawRingAt(piece.row, piece.col, r * 1.18, COLORS.actionable + pulse + ')', Math.max(2, cs * 0.04), 1);
+        }
+        if (p.selected && p.selected.row === piece.row && p.selected.col === piece.col) {
+          drawRingAt(piece.row, piece.col, r * 1.22, COLORS.selected, Math.max(2.5, cs * 0.05), 1);
+        }
       }
-      if (p.selected && p.selected.row === piece.row && p.selected.col === piece.col) {
-        drawRingAt(piece.row, piece.col, r * 1.22, COLORS.selected, Math.max(2.5, cs * 0.05), 1);
-      }
+    }
+
+    // —— 棋子移动特效（车冲撞 / 象后坐力 / 二级兵击退）——
+    function motionPosition(m, now) {
+      var age = now - m.t0;
+      if (age < 0) return null;
+      var t = age / m.dur;
+      if (t >= 1) return null;
+      var path = m.path || [];
+      if (path.length < 2) return null;
+      var segs = path.length - 1;
+      var raw = t * segs;
+      var i = Math.min(segs - 1, Math.floor(raw));
+      var f = raw - i;
+      // 单格移动沿用僵尸移动的缓出；多格冲刺匀速，终点重复点形成停顿
+      var e = segs === 1 ? 1 - Math.pow(1 - f, 3) : f;
+      var a = center(path[i].row, path[i].col);
+      var b = center(path[i + 1].row, path[i + 1].col);
+      return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e };
+    }
+
+    function drawMotions(p, now) {
+      (p.fx.motions || []).forEach(function (m) {
+        var pos = motionPosition(m, now);
+        if (!pos) return;
+        var alpha = 1;
+        if (m.fade) {
+          var t = (now - m.t0) / m.dur;
+          alpha = Math.max(0, 1 - t * t);
+        }
+        drawPiece(m.piece, now, p, { pos: pos, alpha: alpha, noRings: true });
+      });
+    }
+
+    function hiddenMotionIds(p, now) {
+      var ids = {};
+      (p.fx.motions || []).forEach(function (m) {
+        if (!m.hideId) return;
+        var start = m.t0 - (m.hideLead || 0);
+        if (now >= start && now < m.t0 + m.dur) ids[m.hideId] = true;
+      });
+      return ids;
     }
 
     function drawFx(p, now) {
@@ -487,6 +623,45 @@
       ctx.restore();
     }
 
+    // 地板陷阱：仅玩家可见（紫色隐蔽标记 + 尖齿）
+    function drawTrap(p, now) {
+      if (!p.trap) return;
+      var cs = cellSize();
+      var c = center(p.trap.row, p.trap.col);
+      var pulse = 0.6 + 0.3 * Math.sin(now / 340);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, cs * 0.32, 0, Math.PI * 2);
+      ctx.fillStyle = DECK_COLORS.trapFill;
+      ctx.fill();
+      ctx.strokeStyle = DECK_COLORS.trapEdge;
+      ctx.lineWidth = Math.max(1.5, cs * 0.03);
+      ctx.setLineDash([cs * 0.1, cs * 0.07]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // 四向尖齿
+      ctx.strokeStyle = 'rgba(210,170,255,0.9)';
+      ctx.lineWidth = Math.max(1, cs * 0.02);
+      for (var i = 0; i < 8; i += 1) {
+        var a = (Math.PI * 2 * i) / 8;
+        var x1 = c.x + Math.cos(a) * cs * 0.17;
+        var y1 = c.y + Math.sin(a) * cs * 0.17;
+        var x2 = c.x + Math.cos(a) * cs * 0.28;
+        var y2 = c.y + Math.sin(a) * cs * 0.28;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(238,215,255,0.95)';
+      ctx.font = '700 ' + Math.round(cs * 0.24) + 'px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('陷', c.x, c.y + cs * 0.01);
+      ctx.restore();
+    }
+
     // 可攻击僵尸：脚下橙色印记（玩家回合辅助）
     function drawZombieMarks(p, now) {
       if (!p.attackableZombies || !p.attackableZombies.length) return;
@@ -514,16 +689,19 @@
         var k = (1 - (now - p.fx.shakeT0) / 220) * cellSize() * 0.06;
         ctx.translate(Math.sin(now / 22) * k, Math.cos(now / 17) * k);
       }
-      drawBoardBase(now);
+      drawBoardBase(p, now);
       drawHints(p, now);
+      drawTrap(p, now);
       drawZombieMarks(p, now);
-      // 棋子（按行排序绘制，视觉遮挡自然）
+      // 棋子（按行排序绘制，视觉遮挡自然；移动特效期间隐藏终点棋子）
+      var hiddenIds = hiddenMotionIds(p, now);
       for (var row = 1; row <= 8; row += 1) {
         for (var col = 1; col <= 8; col += 1) {
           var piece = p.board[row][col];
-          if (piece) drawPiece(piece, now, p);
+          if (piece && !hiddenIds[piece.id]) drawPiece(piece, now, p);
         }
       }
+      drawMotions(p, now);
       drawGhost(p);
       drawFx(p, now);
       ctx.restore();

@@ -50,18 +50,18 @@
     return { row: Number(s.slice(1)), col: s.charCodeAt(0) - 97 + 1 };
   }
 
-  function plantHpAt(kind, level) {
-    var spec = D.PLANTS[kind];
-    var steps = (kind === D.KIND.QUEEN || kind === D.KIND.KING) ? 0 : Math.min(level - 1, 2);
-    return spec.hp + steps * 10;
+  function plantHpAt(kind, level, chapter) {
+    return D.plantLevelStats(chapter || 1, kind, level || 1).hp;
   }
 
   function createPiece(opts) {
     var kind = opts.kind;
     var level = opts.level || 1;
-    var spec = D.PLANTS[kind] || D.ZOMBIES[kind];
+    var isPlant = !!D.PLANTS[kind];
+    var spec = isPlant ? D.PLANTS[kind] : D.ZOMBIES[kind];
     if (!spec) throw new Error('unknown piece kind: ' + kind);
-    var maxHp = D.PLANTS[kind] ? plantHpAt(kind, level) : spec.hp;
+    var chapter = opts.chapter || (isPlant ? 1 : spec.chapter) || 1;
+    var maxHp = isPlant ? plantHpAt(kind, level, chapter) : spec.hp;
     return {
       id: nextPieceId++,
       kind: kind,
@@ -69,13 +69,27 @@
       row: opts.row,
       col: opts.col,
       hp: maxHp,
-      maxHp: maxHp
+      maxHp: maxHp,
+      chapter: chapter,
+      armored: !!opts.armored,
+      canDive: !!opts.canDive
     };
   }
 
   function snapshotPiece(p) {
     if (!p) return null;
-    return { id: p.id, kind: p.kind, owner: p.owner, row: p.row, col: p.col, hp: p.hp, maxHp: p.maxHp };
+    return {
+      id: p.id,
+      kind: p.kind,
+      owner: p.owner,
+      row: p.row,
+      col: p.col,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      chapter: p.chapter || 1,
+      armored: !!p.armored,
+      canDive: !!p.canDive
+    };
   }
 
   function snapshotBoard(board) {

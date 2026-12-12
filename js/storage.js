@@ -8,7 +8,7 @@
   var ST = IS_NODE ? require('./state.js') : global.PVZ.state;
 
   var PREFIX = 'pvzchess-remake:';
-  var SAVE_VERSION = 3;
+  var SAVE_VERSION = 4;
   var SLOTS_PER_CHAPTER = 3;
 
   function chapterSlotKey(chapter, slot) { return PREFIX + 'ch' + chapter + ':slot:' + slot; }
@@ -74,6 +74,7 @@
       speciesLevel: Object.assign({}, state.species.level),
       speciesEnergy: Object.assign({}, state.species.energy),
       ownedItems: Object.assign({}, state.ownedItems),
+      chapterState: JSON.parse(JSON.stringify(state.chapterState || {})),
       stats: { kills: state.stats.kills },
       pieces: pieces,
       wave: state.wave,
@@ -138,28 +139,59 @@
 
   // 把存档写回 state（就地 mutate）
   function applySaveData(state, data) {
+    var chapter = data.chapter === 2 ? 2 : 1;
     var meta = {
       mode: data.mode || 'CLASSIC',
-      chapter: data.chapter || 1,
-      level: Math.max(1, Math.min(D.TOTAL_LEVELS, data.level || 1)),
-      gold: typeof data.gold === 'number' ? data.gold : D.INITIAL_GOLD
+      chapter: chapter,
+      level: Math.max(1, Math.min(D.totalLevels(chapter), data.level || 1)),
+      gold: typeof data.gold === 'number' ? data.gold : D.initialGold(chapter)
     };
     state.mode = meta.mode;
     state.chapter = meta.chapter;
     state.level = meta.level;
     state.wave = data.wave || meta.level;
     state.gold = meta.gold;
-    var fresh = ST.createOwnedItems();
+    var fresh = ST.createOwnedItems(chapter);
+    state.ownedItems = fresh;
     Object.keys(fresh).forEach(function (k) {
       var src = data.ownedItems || {};
       state.ownedItems[k] = typeof src[k] === 'number' ? src[k] : fresh[k];
     });
-    Object.keys(state.species.level).forEach(function (k) {
+    var levels = {};
+    var energies = {};
+    Object.keys(D.PLANTS).forEach(function (k) {
       var lv = data.speciesLevel && data.speciesLevel[k];
       var en = data.speciesEnergy && data.speciesEnergy[k];
-      state.species.level[k] = (typeof lv === 'number' && lv >= 1) ? lv : 1;
-      state.species.energy[k] = (typeof en === 'number' && en >= 0) ? en : 0;
+      var max = D.plantMaxLevel(chapter, k);
+      levels[k] = Math.max(1, Math.min(max, (typeof lv === 'number' && lv >= 1) ? lv : 1));
+      energies[k] = (typeof en === 'number' && en >= 0) ? en : 0;
     });
+    state.species = { chapter: chapter, level: levels, energy: energies };
+
+    var cs = ST.createChapterState(chapter);
+    var srcCs = data.chapterState || {};
+    if (srcCs.shovel && typeof srcCs.shovel === 'object') {
+      cs.shovel = {
+        type: srcCs.shovel.type,
+        usesLeft: typeof srcCs.shovel.usesLeft === 'number' ? srcCs.shovel.usesLeft : -1,
+        goldKills: typeof srcCs.shovel.goldKills === 'number' ? srcCs.shovel.goldKills : 0
+      };
+    }
+    if (srcCs.trap && typeof srcCs.trap.row === 'number' && typeof srcCs.trap.col === 'number') {
+      cs.trap = { row: srcCs.trap.row, col: srcCs.trap.col };
+    }
+    if (srcCs.boss && typeof srcCs.boss === 'object') {
+      cs.boss = {
+        wavesSummoned: typeof srcCs.boss.wavesSummoned === 'number' ? srcCs.boss.wavesSummoned : 0,
+        transformed: !!srcCs.boss.transformed
+      };
+    }
+    cs.queenDivePending = !!srcCs.queenDivePending;
+    if (chapter === 2 && meta.level === 20 && !cs.boss) {
+      cs.boss = { wavesSummoned: 0, transformed: false };
+    }
+    state.chapterState = cs;
+
     state.stats.kills = (data.stats && typeof data.stats.kills === 'number') ? data.stats.kills : 0;
     state.board = B.createBoard();
     B.resetPieceIdCounter();
@@ -169,7 +201,14 @@
       if (!sp || !valid[sp.kind]) return;
       if (typeof sp.row !== 'number' || typeof sp.col !== 'number') return;
       if (!B.isInBounds(sp.row, sp.col)) return;
-      var p = B.createPiece({ kind: sp.kind, row: sp.row, col: sp.col });
+      var p = B.createPiece({
+        kind: sp.kind,
+        row: sp.row,
+        col: sp.col,
+        chapter: sp.chapter || chapter,
+        armored: !!sp.armored,
+        canDive: !!sp.canDive
+      });
       if (typeof sp.hp === 'number') p.hp = sp.hp;
       if (typeof sp.maxHp === 'number') p.maxHp = sp.maxHp;
       B.setCell(state.board, sp.row, sp.col, p);

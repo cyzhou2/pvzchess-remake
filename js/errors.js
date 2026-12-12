@@ -37,7 +37,17 @@
     GOLD_GAINER_ALREADY_OWNED: 'gold_gainer_already_owned',
     VAMPIRE_BOOK_ENDLESS_ONLY: 'vampire_book_endless_only',
     VAMPIRE_BOOK_AT_MAX: 'vampire_book_at_max',
-    LEVEL_OUT_OF_RANGE: 'level_out_of_range'
+    LEVEL_OUT_OF_RANGE: 'level_out_of_range',
+    TRAP_ALREADY_ACTIVE: 'trap_already_active',
+    NO_EMPTY_CELL: 'no_empty_cell',
+    SHOVEL_ALREADY_OWNED: 'shovel_already_owned',
+    NO_SHOVEL: 'no_shovel',
+    SHOVEL_NO_USES: 'shovel_no_uses',
+    STEEL_ARM_LIMIT: 'steel_arm_limit',
+    STEEL_ARM_INVALID_TARGET: 'steel_arm_invalid_target',
+    GOLD_KILL_UNAVAILABLE: 'gold_kill_unavailable',
+    GOLD_KILL_FORBIDDEN: 'gold_kill_forbidden',
+    CART_DISABLED_BOSS: 'cart_disabled_boss'
   });
 
   function GameError(reason, details) {
@@ -62,4 +72,7 @@
   global.PVZ.REASON = REASON;
   global.PVZ.GameError = GameError;
   global.PVZ.gameError = gameError;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { REASON: REASON, GameError: GameError, gameError: gameError };
+  }
 }(typeof window !== 'undefined' ? window : globalThis));

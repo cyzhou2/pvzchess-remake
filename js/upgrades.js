@@ -9,21 +9,30 @@
   var KIND = D.KIND;
   var REASON = E.REASON;
   var UPGRADABLE = [KIND.PAWN, KIND.KNIGHT, KIND.BISHOP, KIND.ROOK, KIND.QUEEN];
+  var CH2_UPGRADABLE = [KIND.PAWN, KIND.KNIGHT, KIND.BISHOP, KIND.ROOK, KIND.QUEEN, KIND.KING];
 
-  function createSpeciesLevels() {
+  function speciesChapter(s) { return (s && s.chapter) === 2 ? 2 : 1; }
+
+  function createSpeciesLevels(chapter) {
     var level = {};
     var energy = {};
     Object.keys(D.PLANTS).forEach(function (k) {
       level[k] = 1;
       energy[k] = 0;
     });
-    return { level: level, energy: energy };
+    return { chapter: chapter === 2 ? 2 : 1, level: level, energy: energy };
+  }
+
+  function upgradableFor(s) {
+    return speciesChapter(s) === 2 ? CH2_UPGRADABLE : UPGRADABLE;
   }
 
   // 尝试消耗能量连升多级
   function tryConsumeUpgrades(s, kind) {
-    var table = D.PLANTS[kind].upgradeEnergy;
-    var max = D.PLANTS[kind].maxLevel;
+    var chapter = speciesChapter(s);
+    var spec = D.plantSpec(chapter, kind);
+    var table = spec.upgradeEnergy;
+    var max = spec.maxLevel;
     while (s.level[kind] < max) {
       var need = table[s.level[kind] - 1];
       if (need === undefined) break;
@@ -35,8 +44,9 @@
   }
 
   function addEnergy(s, kind, amount) {
-    if (UPGRADABLE.indexOf(kind) < 0) throw E.gameError(REASON.UNKNOWN_KIND);
-    if (s.level[kind] >= D.PLANTS[kind].maxLevel) {
+    if (upgradableFor(s).indexOf(kind) < 0) throw E.gameError(REASON.UNKNOWN_KIND);
+    var spec = D.plantSpec(speciesChapter(s), kind);
+    if (s.level[kind] >= spec.maxLevel) {
       s.energy[kind] = 0;
       return;
     }
@@ -49,8 +59,9 @@
   }
 
   function buyEnergy(s, wallet, kind) {
-    if (UPGRADABLE.indexOf(kind) < 0) throw E.gameError(REASON.UNKNOWN_KIND);
-    if (s.level[kind] >= D.PLANTS[kind].maxLevel) {
+    if (upgradableFor(s).indexOf(kind) < 0) throw E.gameError(REASON.UNKNOWN_KIND);
+    var spec = D.plantSpec(speciesChapter(s), kind);
+    if (s.level[kind] >= spec.maxLevel) {
       throw E.gameError(REASON.MAX_LEVEL_REACHED, { kind: kind });
     }
     var price = energyPrice(kind, s.level[kind]);
@@ -63,14 +74,16 @@
   }
 
   function applyPotion(s, kind) {
-    if (UPGRADABLE.indexOf(kind) < 0) throw E.gameError(REASON.UNKNOWN_KIND);
-    s.level[kind] = D.PLANTS[kind].maxLevel;
+    if (upgradableFor(s).indexOf(kind) < 0) throw E.gameError(REASON.UNKNOWN_KIND);
+    s.level[kind] = D.plantSpec(speciesChapter(s), kind).maxLevel;
     s.energy[kind] = 0;
   }
 
   var API = {
     UPGRADABLE: UPGRADABLE,
+    CH2_UPGRADABLE: CH2_UPGRADABLE,
     createSpeciesLevels: createSpeciesLevels,
+    upgradableFor: upgradableFor,
     addEnergy: addEnergy,
     energyPrice: energyPrice,
     buyEnergy: buyEnergy,

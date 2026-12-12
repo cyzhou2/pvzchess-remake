@@ -17,7 +17,16 @@
 
     function unlock() {
       var c = ensureCtx();
-      if (c && c.state === 'suspended') c.resume();
+      if (!c) return;
+      if (c.state === 'suspended') {
+        var p = c.resume();
+        if (bgmWanted && !muted && bgmTimer === null) {
+          if (p && p.then) p.then(function () { if (bgmWanted && !muted) scheduleBgm(); });
+          else scheduleBgm();
+        }
+      } else if (bgmWanted && !muted && bgmTimer === null) {
+        scheduleBgm();
+      }
     }
 
     function tone(freq, dur, type, gainV, when, slideTo) {
@@ -80,7 +89,16 @@
         tone(784, 0.14, 'square', 0.07, 0.28); tone(1047, 0.34, 'square', 0.08, 0.42);
       },
       lose: function () { tone(392, 0.22, 'sawtooth', 0.07, 0, 330); tone(262, 0.5, 'sawtooth', 0.08, 0.2, 160); },
-      turn: function () { tone(520, 0.08, 'sine', 0.05, 0, 700); }
+      turn: function () { tone(520, 0.08, 'sine', 0.05, 0, 700); },
+      charge: function () { tone(180, 0.22, 'sawtooth', 0.08, 0, 700); noise(0.18, 0.08, 0.04, 1600); },
+      execute: function () { tone(740, 0.06, 'square', 0.07); tone(370, 0.16, 'sawtooth', 0.09, 0.05, 180); noise(0.12, 0.09, 0, 900); },
+      volley: function () {
+        tone(880, 0.06, 'triangle', 0.05); tone(988, 0.06, 'triangle', 0.05, 0.05);
+        tone(1175, 0.08, 'triangle', 0.05, 0.1); tone(1318, 0.1, 'triangle', 0.05, 0.15);
+      },
+      summon: function () { tone(80, 0.5, 'sawtooth', 0.1, 0, 120); noise(0.4, 0.1, 0.05, 500); tone(120, 0.3, 'square', 0.045, 0.2); },
+      trap: function () { noise(0.08, 0.12, 0, 2200); tone(320, 0.08, 'square', 0.06, 0.03, 90); },
+      dive: function () { tone(520, 0.3, 'sine', 0.06, 0, 110); noise(0.24, 0.08, 0.04, 700); }
     };
 
     function play(name) {
@@ -91,10 +109,102 @@
       }
     }
 
-    function setMuted(v) { muted = !!v; }
+    // —— 程序化 BGM（零素材，两个章节各一段循环） ——
+    var bgmTimer = null;
+    var bgmChapter = 1;
+    var bgmWanted = false;
+    var bgmStep = 0;
+
+    var BGM1 = {
+      stepMs: 205,
+      melody: [523, 659, 784, 659, 587, 698, 880, 698, 523, 659, 784, 987, 880, 784, 659, 587],
+      bass: [131, 131, 165, 165, 147, 147, 196, 196],
+      bassGain: 0.022,
+      leadGain: 0.022
+    };
+    var BGM2 = {
+      stepMs: 260,
+      melody: [440, 523, 659, 523, 392, 494, 587, 494, 415, 523, 622, 523, 440, 523, 659, 880],
+      bass: [110, 98, 110, 82],
+      bassGain: 0.026,
+      leadGain: 0.02
+    };
+
+    function bgmTick() {
+      if (!bgmWanted || muted) return;
+      var cfg = bgmChapter === 2 ? BGM2 : BGM1;
+      var i = bgmStep % cfg.melody.length;
+      try {
+        tone(cfg.melody[i], 0.16, bgmChapter === 2 ? 'sine' : 'triangle', cfg.leadGain);
+        if (i % 4 === 0) {
+          var b = cfg.bass[Math.floor(i / 4) % cfg.bass.length];
+          tone(b, bgmChapter === 2 ? 0.5 : 0.34, 'sine', cfg.bassGain);
+        }
+        if (bgmChapter === 2 && i === 0) noise(0.5, 0.018, 0.1, 420);
+        if (bgmChapter === 1 && i === 8) tone(cfg.melody[0] / 2, 0.2, 'triangle', 0.012);
+      } catch (e) { /* 静默降级 */ }
+      bgmStep += 1;
+    }
+
+    function scheduleBgm() {
+      if (bgmTimer !== null) {
+        clearInterval(bgmTimer);
+        bgmTimer = null;
+      }
+      if (!bgmWanted || muted) return;
+      var c = ensureCtx();
+      if (!c) return;
+      if (c.state !== 'running') {
+        if (c.state === 'suspended') {
+          var p = c.resume();
+          if (p && p.then) p.then(function () { if (bgmWanted && !muted) scheduleBgm(); });
+        }
+        return;
+      }
+      bgmStep = 0;
+      bgmTick();
+      bgmTimer = setInterval(bgmTick, bgmChapter === 2 ? BGM2.stepMs : BGM1.stepMs);
+    }
+
+    function startBgm(chapter) {
+      var next = chapter === 2 ? 2 : 1;
+      if (bgmWanted && bgmChapter === next && bgmTimer !== null) return;
+      bgmChapter = next;
+      bgmWanted = true;
+      if (!muted) scheduleBgm();
+    }
+
+    function stopBgm() {
+      bgmWanted = false;
+      if (bgmTimer !== null) {
+        clearInterval(bgmTimer);
+        bgmTimer = null;
+      }
+    }
+
+    function setMuted(v) {
+      var next = !!v;
+      if (next === muted) return;
+      muted = next;
+      if (muted) {
+        if (bgmTimer !== null) {
+          clearInterval(bgmTimer);
+          bgmTimer = null;
+        }
+      } else if (bgmWanted) {
+        scheduleBgm();
+      }
+    }
     function isMuted() { return muted; }
 
-    return { unlock: unlock, play: play, setMuted: setMuted, isMuted: isMuted };
+    return {
+      unlock: unlock,
+      play: play,
+      setMuted: setMuted,
+      isMuted: isMuted,
+      startBgm: startBgm,
+      stopBgm: stopBgm
+    };
   }
 
   global.PVZ = global.PVZ || {};

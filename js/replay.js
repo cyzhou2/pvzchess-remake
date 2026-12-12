@@ -49,6 +49,14 @@
       }
     }
 
+    function makeClone(src) {
+      return {
+        id: src.id, kind: src.kind, owner: src.owner,
+        row: src.row, col: src.col, hp: src.hp, maxHp: src.maxHp,
+        chapter: src.chapter, armored: !!src.armored, canDive: !!src.canDive
+      };
+    }
+
     function cloneBoard(snapshot) {
       viewBoard = B.createBoard();
       cloneMap = {};
@@ -56,10 +64,7 @@
         for (var c = 1; c <= 8; c += 1) {
           var src = snapshot[r][c];
           if (!src) continue;
-          var clone = {
-            id: src.id, kind: src.kind, owner: src.owner,
-            row: src.row, col: src.col, hp: src.hp, maxHp: src.maxHp
-          };
+          var clone = makeClone(src);
           viewBoard[r][c] = clone;
           cloneMap[src.id] = clone;
         }
@@ -82,6 +87,26 @@
       clone.deadAt = now();
       var cell = B.getCell(viewBoard, clone.row, clone.col);
       if (cell && cell.id === clone.id) B.setCell(viewBoard, clone.row, clone.col, null);
+    }
+
+    function findBossClone() {
+      var keys = Object.keys(cloneMap);
+      for (var i = 0; i < keys.length; i += 1) {
+        var pc = cloneMap[keys[i]];
+        if (pc && pc.kind === D.KIND.ZOMBIE_CAPTAIN && !pc.dead) return pc;
+      }
+      return null;
+    }
+
+    function spawnClones(list, color) {
+      (list || []).forEach(function (sp) {
+        if (!sp || cloneMap[sp.id]) return;
+        var clone = makeClone(sp);
+        viewBoard[sp.row][sp.col] = clone;
+        cloneMap[sp.id] = clone;
+        pushFx({ type: 'ring', row: sp.row, col: sp.col, color: color || '#ff9a5c' });
+        pushFx({ type: 'float', row: sp.row, col: sp.col, text: '登场', color: color || '#ffb07a' });
+      });
     }
 
     function onAttackEvent(e, instant) {
@@ -160,10 +185,93 @@
       });
     }
 
+    function onTrapEvent(e, instant) {
+      if (e.action === 'trap_boss') {
+        var boss = findBossClone();
+        if (boss) {
+          boss.hp = Math.max(0, boss.hp - e.damage);
+          boss.flashUntil = now() + 250;
+        }
+        setMessage('船长踩中地板陷阱：-' + fmt(e.damage) + ' 血' + (e.transformed ? '，HP 归零变身！' : ''), 'warn');
+        pushFx({ type: 'shake' });
+        if (e.at) pushFx({ type: 'ring', row: e.at.row, col: e.at.col, color: '#c07bff' });
+        if (audio) audio.play('trap');
+        var chain = wait(instant ? 0 : 360);
+        if (e.transformEvent) chain = chain.then(function () { return onTransformEvent(e.transformEvent, instant); });
+        return chain;
+      }
+      var target = null;
+      if (e.at) {
+        var cell = B.getCell(viewBoard, e.at.row, e.at.col);
+        if (cell) target = cell;
+      }
+      setMessage('地板陷阱触发：' + UI.kindLabel(e.kind) + ' 被瞬间消灭！', 'warn');
+      if (target) killClone(target);
+      if (e.at) {
+        pushFx({ type: 'ring', row: e.at.row, col: e.at.col, color: '#c07bff' });
+        pushFx({ type: 'float', row: e.at.row, col: e.at.col, text: '陷阱!', color: '#d6a3ff' });
+      }
+      pushFx({ type: 'shake' });
+      if (audio) audio.play('trap');
+      return wait(instant ? 0 : 420);
+    }
+
+    function onDiveEvent(e, instant) {
+      var clone = cloneMap[e.id];
+      if (clone) killClone(clone);
+      setMessage('水手长潜入水中，本日不再出现，明日卷土重来……', 'warn');
+      if (e.from) pushFx({ type: 'ring', row: e.from.row, col: e.from.col, color: '#3fa9ff' });
+      pushFx({ type: 'float', row: e.from ? e.from.row : 0, col: e.from ? e.from.col : 0, text: '潜水', color: '#7cc8ff' });
+      if (audio) audio.play('dive');
+      return wait(instant ? 0 : 520);
+    }
+
+    function onSummonEvent(e, instant) {
+      spawnClones(e.spawned, '#ff9a5c');
+      var boss = findBossClone();
+      if (boss && typeof e.hpAfter === 'number') {
+        boss.hp = e.hpAfter;
+        boss.flashUntil = now() + 200;
+      }
+      setMessage('船长召唤第 ' + e.wave + '/' + e.totalWaves + ' 波：' +
+        (e.spawned || []).length + ' 只僵尸登船！', 'warn');
+      pushFx({ type: 'shake' });
+      if (audio) audio.play('summon');
+      var chain = wait(instant ? 0 : 620);
+      if (e.trapEvent) chain = chain.then(function () { return onTrapEvent(e.trapEvent, instant); });
+      if (e.transformEvent) chain = chain.then(function () { return onTransformEvent(e.transformEvent, instant); });
+      return chain;
+    }
+
+    function onTransformEvent(e, instant) {
+      var boss = findBossClone();
+      if (boss && e.from && boss.row === e.from.row && boss.col === e.from.col) {
+        boss.dead = true;
+        B.setCell(viewBoard, boss.row, boss.col, null);
+      }
+      spawnClones(e.spawned, '#ff5c3c');
+      setMessage('船长 HP 归零——变身！' + (e.spawned || []).length + ' 只僵尸从甲板下涌出', 'warn');
+      pushFx({ type: 'shake' });
+      if (audio) audio.play('summon');
+      var chain = wait(instant ? 0 : 700);
+      if (e.trapEvent) chain = chain.then(function () { return onTrapEvent(e.trapEvent, instant); });
+      return chain;
+    }
+
+    function onIdleEvent(e, instant) {
+      if (e.kind) setMessage(UI.kindLabel(e.kind) + (e.online ? ' 判断局势，按兵不动' : ' 发呆中……'), 'info');
+      return wait(instant ? 0 : 120);
+    }
+
     function applyEvent(e, instant) {
       if (e.action === 'attack') return onAttackEvent(e, instant);
       if (e.action === 'move') return onMoveEvent(e, instant);
       if (e.action === 'king_move') return onKingEvent(e, instant);
+      if (e.action === 'boss_summon') return onSummonEvent(e, instant);
+      if (e.action === 'boss_transform') return onTransformEvent(e, instant);
+      if (e.action === 'trap' || e.action === 'trap_boss') return onTrapEvent(e, instant);
+      if (e.action === 'dive') return onDiveEvent(e, instant);
+      if (e.action === 'idle') return onIdleEvent(e, instant);
       return wait(instant ? 0 : 110);
     }
 

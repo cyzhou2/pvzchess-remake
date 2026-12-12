@@ -13,6 +13,7 @@
   var ST = PVZ.state;
   var PROG = PVZ.progression;
   var STORE = PVZ.storage;
+  var BOSS = PVZ.boss;
   var UI = PVZ.ui;
 
   var PHASE = D.PHASE;
@@ -25,11 +26,6 @@
 
   function nowMs() {
     return (global.performance && global.performance.now) ? global.performance.now() : Date.now();
-  }
-
-  function plantHpAt(kind, level) {
-    var steps = (kind === KIND.QUEEN || kind === KIND.KING) ? 0 : Math.min(level - 1, 2);
-    return D.PLANTS[kind].hp + steps * 10;
   }
 
   function inList(list, sq) {
@@ -73,6 +69,33 @@
     var itemProbe = null;
     var lastTapInfo = null;
 
+    function chapterOf() { return state && state.chapter === 2 ? 2 : 1; }
+    function plantHpAt(kind, level) { return D.plantLevelStats(chapterOf(), kind, level || 1).hp; }
+    function specOf(kind) { return D.plantSpec(chapterOf(), kind); }
+    function maxTargetsOf(kind, level) {
+      var counts = D.targetCounts(chapterOf(), kind);
+      return counts[Math.max(0, Math.min(counts.length - 1, (level || 1) - 1))] || 1;
+    }
+    function isImmediateAttack(kind, level) {
+      if (chapterOf() !== 2) {
+        return maxTargetsOf(kind, level) <= 1;
+      }
+      if (kind === KIND.BISHOP) return true;
+      if (kind === KIND.ROOK && level >= 2) return true;
+      if (kind === KIND.QUEEN && level >= 2) return true;
+      return maxTargetsOf(kind, level) <= 1;
+    }
+    function canMoveAtMaxLevel(kind, level) {
+      if (chapterOf() !== 2) return kind !== KIND.QUEEN;
+      if (kind === KIND.QUEEN) return level >= 3;
+      if (kind === KIND.KNIGHT) return false;
+      return level >= 4;
+    }
+    function applyChapterTheme() {
+      if (!screen) return;
+      screen.classList.toggle('ch2', !!state && state.chapter === 2);
+    }
+
     function sfx(name) { if (audio) audio.play(name); }
 
     // —— 提示与特效 ——
@@ -86,11 +109,22 @@
     function pushFx(item) {
       if (!fx) return;
       if (!item) return;
-      var t = nowMs();
+      var t = nowMs() + (item.delay || 0);
       if (item.type === 'shake') { fx.shakeT0 = t; return; }
       if (item.type === 'beam') fx.beams.push({ from: item.from, to: item.to, color: item.color, t0: t });
       else if (item.type === 'ring') fx.rings.push({ row: item.row, col: item.col, color: item.color, t0: t });
       else if (item.type === 'float') fx.floats.push({ row: item.row, col: item.col, text: item.text, color: item.color, t0: t });
+      else if (item.type === 'move') {
+        fx.motions.push({
+          piece: item.piece,
+          path: item.path,
+          dur: Math.max(120, item.dur || 230),
+          t0: t,
+          hideId: item.hideId || null,
+          hideLead: Math.max(0, item.hideLead || 0),
+          fade: !!item.fade
+        });
+      }
     }
 
     function pruneFx() {
@@ -98,6 +132,7 @@
       fx.beams = fx.beams.filter(function (b) { return t - b.t0 < 320; });
       fx.rings = fx.rings.filter(function (r) { return t - r.t0 < 430; });
       fx.floats = fx.floats.filter(function (f) { return t - f.t0 < 900; });
+      fx.motions = fx.motions.filter(function (m) { return t < m.t0 || t - m.t0 < m.dur + 150; });
       return fx;
     }
 
@@ -124,6 +159,7 @@
         dragBean: false,
         dragItem: null,
         cartX8Armed: false,
+        gainerArmed: null,
         energyConfirmKind: null,
         attackableZombies: [],
         cartCol: 0,
@@ -137,7 +173,7 @@
 
     function resetUi() {
       ui = freshUi();
-      fx = { beams: [], rings: [], floats: [], shakeT0: 0 };
+      fx = { beams: [], rings: [], floats: [], motions: [], shakeT0: 0 };
     }
 
     function clearSelection() {
@@ -198,7 +234,7 @@
       return null;
     }
 
-    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚' };
+    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚', STEEL_ARM: '⛨' };
 
     function cursorGhostGlyph() {
       if (!state || !ui) return null;
@@ -210,6 +246,7 @@
       if (ui.dragItem) {
         if (ui.dragItem.id === 'SUPER_POTION') return '✚';
         if (ui.dragItem.id === 'CART_X8') return '☄☄';
+        if (ui.dragItem.id === 'STEEL_ARM') return '⛨';
         return '☄';
       }
       if (ui.dragKind) return D.GLYPH[ui.dragKind.kind];
@@ -267,6 +304,8 @@
         hover: ui.hover,
         ghost: computeCellGhost(),
         attackableZombies: ui.attackableZombies,
+        chapter: chapterOf(),
+        trap: state.chapterState && state.chapterState.trap,
         fx: pruneFx(),
         levelOf: function (p) { return state.species.level[p.kind] || 1; }
       };
@@ -280,6 +319,8 @@
 
     function show() {
       if (screen) screen.classList.add('active');
+      applyChapterTheme();
+      if (state && audio && audio.startBgm) audio.startBgm(state.chapter);
       renderer.resize();
       if (!rafId) rafId = global.requestAnimationFrame(frame);
       updateSoundBtn();
@@ -287,11 +328,13 @@
 
     function hide() {
       if (screen) screen.classList.remove('active');
+      screen && screen.classList.remove('ch2');
       if (rafId) {
         global.cancelAnimationFrame(rafId);
         rafId = 0;
       }
       replay.skip();
+      if (audio && audio.stopBgm) audio.stopBgm();
       actionToken += 1;
       ui.hover = null;
       ui.pointer = null;
@@ -329,20 +372,51 @@
       state = ST.createGameState({ chapter: chapter || 1, level: 1 });
       runSlot = { chapter: chapter || 1, slot: slot || 1 };
       resetUi();
+      applyChapterTheme();
       setMessage('新存档：第 1 天，点击白方 1-4 行空格放置你的王（右上角「教程」可查看玩法）。', 'info');
       UI.closeModal();
       saveToBoundSlot();
       refreshAll();
+      var story = D.STORY && D.STORY[state.chapter];
+      if (story && story.opening) {
+        openStoryModal(story.opening, '进入第 1 天', null);
+      }
+    }
+
+    // 剧情弹窗：零素材文字演出，多段以换行呈现
+    function openStoryModal(text, buttonLabel, onContinue) {
+      var wrap = UI.el('div', 'story-body' + (chapterOf() === 2 ? ' ch2' : ''));
+      wrap.appendChild(UI.el('div', 'story-rule'));
+      var body = UI.el('p', 'story-text');
+      body.textContent = text;
+      wrap.appendChild(body);
+      wrap.appendChild(UI.el('div', 'story-rule'));
+      var row = UI.el('div', 'modal-actions');
+      var btn = UI.el('button', 'btn primary', buttonLabel || '继续');
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        UI.closeModal();
+        if (onContinue) onContinue();
+      });
+      row.appendChild(btn);
+      wrap.appendChild(row);
+      var ch = D.CHAPTERS[(chapterOf() || 1) - 1];
+      UI.openModal(wrap, {
+        title: ch ? ch.name + ' · ' + ch.theme : '剧情',
+        dismissible: false,
+        wide: true
+      });
     }
 
     function resume(data, chapter, slot) {
       actionToken += 1;
-      state = ST.createGameState({ level: 1 });
+      state = ST.createGameState({ chapter: chapter || 1, level: 1 });
       STORE.applySaveData(state, data);
       runSlot = { chapter: chapter || state.chapter || 1, slot: slot || 1 };
       resetUi();
       ui.debugUsed = !!data.debugUsed;
       ui.debugOn = !!data.debugUsed;
+      applyChapterTheme();
       UI.closeModal();
       normalizeAfterLoad();
       refreshAll();
@@ -353,6 +427,8 @@
       ST.resetGameState(state);
       resetUi();
       UI.closeModal();
+      applyChapterTheme();
+      if (audio && audio.startBgm) audio.startBgm(state.chapter);
       setMessage('已在存档槽 ' + (runSlot ? runSlot.slot : '-') + ' 重新开始：点击白方 1-4 行空格放置你的王。', 'info');
       saveToBoundSlot();
       sfx('turn');
@@ -423,10 +499,12 @@
       if (ui.mode === 'PROMOTION_PICK') return [];
       var seen = {};
       var out = [];
+      var chapter = chapterOf();
       B.listPieces(state.board).forEach(function (p) {
-        if (p.owner !== D.OWNER.PLANT || p.kind === KIND.KING) return;
+        if (p.owner !== D.OWNER.PLANT) return;
+        if (p.kind === KIND.KING && chapter !== 2) return;
         var lvl = state.species.level[p.kind];
-        R.playerAttackTargets(p, state.board, lvl).forEach(function (t) {
+        R.playerAttackTargets(p, state.board, lvl, chapter).forEach(function (t) {
           var key = t.row + ',' + t.col;
           if (seen[key]) return;
           var cell = B.getCell(state.board, t.row, t.col);
@@ -449,8 +527,18 @@
         return node;
       }
       hudEl.appendChild(chip('金币', state.gold, 'gold'));
-      hudEl.appendChild(chip('天', state.level + '/' + D.TOTAL_LEVELS));
+      hudEl.appendChild(chip('天', state.level + '/' + D.totalLevels(chapterOf())));
       hudEl.appendChild(chip('僵尸', PROG.countZombies(state.board)));
+      if (chapterOf() === 2 && state.level === 20) {
+        var boss = BOSS.findBoss(state.board);
+        var bossState = state.chapterState && state.chapterState.boss;
+        if (boss) {
+          hudEl.appendChild(chip('船长', fmtHp(boss.hp) + '/' + fmtHp(boss.maxHp), 'boss'));
+          if (bossState) hudEl.appendChild(chip('召唤', bossState.wavesSummoned + '/' + D.CH2_ECONOMY.BOSS_SUMMON_WAVES, 'boss'));
+        } else if (bossState && bossState.transformed) {
+          hudEl.appendChild(chip('船长', '已变身', 'boss'));
+        }
+      }
       if (ui.debugOn) hudEl.appendChild(chip('调试', 'ON', 'debug'));
     }
 
@@ -460,24 +548,28 @@
     function refreshSpecies() {
       if (!speciesBar) return;
       UI.clear(speciesBar);
+      var chapter = chapterOf();
       SPECIES_ORDER.forEach(function (kind) {
         var tile = UI.el('div', 'species-tile');
         tile.dataset.kind = kind;
-        if (kind === KIND.KING) {
+        var kingOnBoard = !!R.findKing(state.board);
+        if (kind === KIND.KING && chapter !== 2) {
           tile.classList.add('king');
           var khead = UI.el('div', 'st-head');
           khead.appendChild(UI.el('span', 'st-glyph', D.GLYPH[kind]));
           khead.appendChild(UI.el('span', 'st-name', D.KIND_LABEL[kind]));
           tile.appendChild(khead);
-          tile.appendChild(UI.el('div', 'st-stat', R.findKing(state.board) ? '镇守底线 · 不可升级' : '先点棋盘放置王'));
+          tile.appendChild(UI.el('div', 'st-stat', kingOnBoard ? '镇守底线 · 不可升级' : '先点棋盘放置王'));
           speciesBar.appendChild(tile);
           return;
         }
-        var cfg = D.PLANTS[kind];
+        var cfg = specOf(kind);
         var lv = state.species.level[kind];
         var max = cfg.maxLevel;
         var count = countOnBoard(kind);
         var full = count >= cfg.maxCount;
+        var kingMissing = kind === KIND.KING && !kingOnBoard;
+        if (kind === KIND.KING) tile.classList.add('king');
         if (full) tile.classList.add('full');
         var potionReady = ui.mode === 'POTION_KIND' || (ui.dragItem && ui.dragItem.id === 'SUPER_POTION');
         if (potionReady && lv < max) tile.classList.add('choosable');
@@ -488,8 +580,10 @@
         head.appendChild(UI.el('span', 'st-name', D.KIND_LABEL[kind]));
         head.appendChild(UI.el('span', 'st-lv', lv >= max ? 'MAX' : 'Lv' + lv));
         tile.appendChild(head);
-        tile.appendChild(UI.el('div', 'st-stat',
-          '攻' + fmtHp(C.plantAttackAt(kind, lv)) + ' 血' + fmtHp(plantHpAt(kind, lv)) + ' · 场' + count + '/' + cfg.maxCount));
+        var stat = '攻' + fmtHp(C.plantAttackAt(kind, lv, chapter)) + ' 血' + fmtHp(plantHpAt(kind, lv)) +
+          ' · 场' + count + '/' + cfg.maxCount;
+        if (kind === KIND.KING && kingMissing) stat = '先点棋盘放置王';
+        tile.appendChild(UI.el('div', 'st-stat', stat));
 
         if (lv < max) {
           var need = cfg.upgradeEnergy[lv - 1];
@@ -504,7 +598,8 @@
               ? '＋能量 ' + U.energyPrice(kind, lv) + '金？点我'
               : '能量' + state.species.energy[kind] + '/' + need + ' · 买' + U.energyPrice(kind, lv) + '金'));
         } else {
-          tile.appendChild(UI.el('div', 'st-energy max', '满级' + (kind !== KIND.QUEEN ? ' · 可移动' : '')));
+          tile.appendChild(UI.el('div', 'st-energy max',
+            '满级' + (canMoveAtMaxLevel(kind, lv) ? ' · 可移动' : '')));
         }
         speciesBar.appendChild(tile);
       });
@@ -514,7 +609,7 @@
     function onSpeciesTap(kind) {
       if (!state || !ui) return;
       if (ui.locked || ui.transitioning || replay.isActive() || UI.isModalOpen()) return;
-      if (kind === KIND.KING) {
+      if (kind === KIND.KING && chapterOf() !== 2) {
         if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) {
           putDownHeldPlant();
           return;
@@ -536,15 +631,21 @@
         setMessage('当前不是你的操作阶段。', 'warn');
         return;
       }
+      var spec = specOf(kind);
       var lv = state.species.level[kind];
-      var max = D.PLANTS[kind].maxLevel;
-      var full = countOnBoard(kind) >= D.PLANTS[kind].maxCount;
+      var max = spec.maxLevel;
+      var full = countOnBoard(kind) >= spec.maxCount;
+      var kingOnBoard = !!R.findKing(state.board);
+      var kingTile = kind === KIND.KING && kingOnBoard;
       if (ui.energyConfirmKind === kind && lv < max) {
         buyEnergyClick(kind);
         return;
       }
       ui.energyConfirmKind = lv < max ? kind : null;
       ui.cartCol = 0;
+      ui.mode = 'IDLE';
+      ui.pendingKind = null;
+      ui.placeHints = [];
       if (!full) {
         ui.mode = 'PLACE_PLANT';
         ui.pendingKind = kind;
@@ -553,20 +654,28 @@
       }
       var bits = [];
       if (lv < max) bits.push('再点【' + UI.kindLabel(kind) + '】买 1 能量（' + U.energyPrice(kind, lv) + '金）');
-      if (!full) bits.push('点棋盘绿格或拖兵种卡到棋盘种下（' + D.PLANTS[kind].cost + '金）');
+      if (!full) bits.push('点棋盘绿格或拖兵种卡到棋盘种下' + (spec.cost > 0 ? '（' + spec.cost + '金）' : ''));
       else bits.push(UI.kindLabel(kind) + ' 场上已满');
+      if (kingTile && kind === KIND.KING) bits = bits.filter(function (s) { return s.indexOf('种下') < 0; });
       sfx('click');
       setMessage(bits.join(' · '), 'info');
       refreshAll();
     }
 
     function applyPotionTo(kind) {
+      if (kind === KIND.KING && chapterOf() !== 2) {
+        sfx('error');
+        setMessage('王不能使用药水。', 'warn');
+        refreshAll();
+        return;
+      }
       cancelModeSilent();
       try {
         var res = SH.buyItem(state, 'SUPER_POTION', kind);
+        var spec = D.itemSpec(chapterOf(), 'SUPER_POTION');
         clearSelection();
         sfx('promote');
-        setMessage(D.ITEMS.SUPER_POTION.name + '：' + UI.kindLabel(kind) + ' 已满级（-' + res.price + ' 金币）', 'success');
+        setMessage(spec.name + '：' + UI.kindLabel(kind) + ' 已满级（-' + res.price + ' 金币）', 'success');
         refreshAll();
       } catch (err) {
         sfx('error');
@@ -581,7 +690,7 @@
         var price = U.buyEnergy(state.species, state, kind);
         sfx('buy');
         var lv = state.species.level[kind];
-        var maxed = lv >= D.PLANTS[kind].maxLevel;
+        var maxed = lv >= D.plantMaxLevel(chapterOf(), kind);
         if (maxed) ui.energyConfirmKind = null;
         setMessage('获得 1 能量：' + UI.kindLabel(kind) + (maxed ? '（已满级！）' : '') + '（-' + price + ' 金币）', 'success');
       } catch (err) {
@@ -631,7 +740,7 @@
 
     function beanToSpecies(kind) {
       if (!state) return;
-      if (kind === KIND.KING) {
+      if (kind === KIND.KING && chapterOf() !== 2) {
         sfx('error');
         setMessage('能量豆不能给王。', 'warn');
         return;
@@ -670,11 +779,13 @@
       if (!itemBar) return;
       UI.clear(itemBar);
       if (!state) return;
+      var chapter = chapterOf();
+      itemBar.classList.toggle('ch2', chapter === 2);
       var usable = (state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN) &&
         ui.mode !== 'PROMOTION_PICK' && !!R.findKing(state.board);
       function addTile(glyph, name, priceText, opts) {
         opts = opts || {};
-        var btn = UI.el('button', 'item-tile' + (opts.armed ? ' armed' : ''));
+        var btn = UI.el('button', 'item-tile' + (opts.armed ? ' armed' : '') + (opts.cls ? ' ' + opts.cls : ''));
         btn.type = 'button';
         btn.disabled = !usable || !!opts.disabled;
         if (opts.item) btn.dataset.item = opts.item;
@@ -685,30 +796,114 @@
         itemBar.appendChild(btn);
         return btn;
       }
-      addTile('✚', '药水', D.ITEMS.SUPER_POTION.cost, {
+      if (chapter === 2) {
+        var items = D.itemsForChapter(2);
+        var shovel = SH.activeShovel(state);
+        addTile('✚', '满级药水', items.SUPER_POTION.cost, {
+          item: 'SUPER_POTION',
+          disabled: state.gold < items.SUPER_POTION.cost,
+          onClick: function () { buyItemClick('SUPER_POTION'); }
+        });
+        var gainerOwned = SH.goldGainerCount(state) >= D.CH2_ECONOMY.GOLD_GAINER_TOTAL_MAX;
+        addTile('◉', '金币人', gainerOwned ? '已持' : (ui.gainerArmed === 'GOLD_GAINER' ? '再点确认' : items.GOLD_GAINER.cost), {
+          armed: ui.gainerArmed === 'GOLD_GAINER',
+          disabled: gainerOwned || state.gold < items.GOLD_GAINER.cost,
+          onClick: function () { onGainerTap('GOLD_GAINER'); }
+        });
+        addTile('◉', '金币+', gainerOwned ? '已持' : (ui.gainerArmed === 'GOLD_GAINER_PLUS' ? '再点确认' : items.GOLD_GAINER_PLUS.cost), {
+          armed: ui.gainerArmed === 'GOLD_GAINER_PLUS',
+          disabled: gainerOwned || state.gold < items.GOLD_GAINER_PLUS.cost,
+          onClick: function () { onGainerTap('GOLD_GAINER_PLUS'); }
+        });
+        var trap = state.chapterState && state.chapterState.trap;
+        addTile('⌗', '地板陷阱', trap ? '已布置' : items.TRAP.cost, {
+          disabled: !!trap || state.gold < items.TRAP.cost,
+          onClick: buyTrap
+        });
+        var armFull = SH.steelArmCount(state) >= D.CH2_ECONOMY.STEEL_ARM_MAX;
+        addTile('⛨', '钢铁之臂', armFull ? '已满' : items.STEEL_ARM.cost, {
+          item: 'STEEL_ARM',
+          armed: ui.mode === 'STEEL_ARM',
+          disabled: armFull || state.gold < items.STEEL_ARM.cost,
+          onClick: function () {
+            if (ui.mode === 'STEEL_ARM') cancelMode();
+            else armSteelMode();
+          }
+        });
+
+        function shovelTile(id, label) {
+          var spec = items[id];
+          var active = shovel && shovel.type === id;
+          var blocked = !!shovel && !active;
+          var priceText;
+          if (active) {
+            if (id === 'SHOVEL_GOLD') priceText = '∞ · 强杀' + shovel.goldKills;
+            else priceText = (shovel.usesLeft > 0 ? shovel.usesLeft : 1) + ' 次';
+          } else {
+            priceText = blocked ? '已有铲' : spec.cost;
+          }
+          var btn = addTile('⛏', label, priceText, {
+            item: id,
+            cls: 'shovel' + (active ? ' active' : ''),
+            armed: active && ui.mode === 'SHOVEL',
+            disabled: blocked || (!active && state.gold < spec.cost),
+            onClick: function () {
+              if (nowMs() - lastShovelDragAt < 350) return;
+              if (active) {
+                if (ui.mode === 'SHOVEL') cancelMode();
+                else armShovelMode();
+              } else {
+                buyShovel(id);
+              }
+            }
+          });
+          return btn;
+        }
+        shovelTile('SHOVEL_WOOD', '木铲');
+        shovelTile('SHOVEL_IRON', '铁铲');
+        shovelTile('SHOVEL_GOLD', '金铲');
+        addTile('☄', '小推车', state.level === 20 ? '第20天禁用' : items.CART.cost, {
+          item: 'CART',
+          disabled: state.level === 20 || state.gold < items.CART.cost,
+          onClick: function () { buyItemClick('CART'); }
+        });
+        var x8Price = SH.cartX8Price(state);
+        addTile('☄☄', '推车×8', ui.cartX8Armed ? '再点确认' : (x8Price === 0 ? '免费' : String(x8Price)), {
+          item: 'CART_X8',
+          armed: ui.cartX8Armed,
+          disabled: state.gold < x8Price,
+          onClick: onCartX8Tap
+        });
+        return;
+      }
+
+      var items1 = D.itemsForChapter(1);
+      addTile('✚', '药水', items1.SUPER_POTION.cost, {
         item: 'SUPER_POTION',
-        disabled: state.gold < D.ITEMS.SUPER_POTION.cost,
+        disabled: state.gold < items1.SUPER_POTION.cost,
         onClick: function () { buyItemClick('SUPER_POTION'); }
       });
-      var gainerOwned = SH.goldGainerCount(state) >= D.ECONOMY.GOLD_GAINER_TOTAL_MAX;
-      addTile('◉', '金币人', gainerOwned ? '已持' : D.ITEMS.GOLD_GAINER.cost, {
-        disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER.cost,
-        onClick: function () { buyItemClick('GOLD_GAINER'); }
+      var gainerOwned1 = SH.goldGainerCount(state) >= D.economyForChapter(1).GOLD_GAINER_TOTAL_MAX;
+      addTile('◉', '金币人', gainerOwned1 ? '已持' : (ui.gainerArmed === 'GOLD_GAINER' ? '再点确认' : items1.GOLD_GAINER.cost), {
+        armed: ui.gainerArmed === 'GOLD_GAINER',
+        disabled: gainerOwned1 || state.gold < items1.GOLD_GAINER.cost,
+        onClick: function () { onGainerTap('GOLD_GAINER'); }
       });
-      addTile('◉', '金币+', gainerOwned ? '已持' : D.ITEMS.GOLD_GAINER_PLUS.cost, {
-        disabled: gainerOwned || state.gold < D.ITEMS.GOLD_GAINER_PLUS.cost,
-        onClick: function () { buyItemClick('GOLD_GAINER_PLUS'); }
+      addTile('◉', '金币+', gainerOwned1 ? '已持' : (ui.gainerArmed === 'GOLD_GAINER_PLUS' ? '再点确认' : items1.GOLD_GAINER_PLUS.cost), {
+        armed: ui.gainerArmed === 'GOLD_GAINER_PLUS',
+        disabled: gainerOwned1 || state.gold < items1.GOLD_GAINER_PLUS.cost,
+        onClick: function () { onGainerTap('GOLD_GAINER_PLUS'); }
       });
-      addTile('☄', '推车', D.ITEMS.CART.cost, {
+      addTile('☄', '推车', items1.CART.cost, {
         item: 'CART',
-        disabled: state.gold < D.ITEMS.CART.cost,
+        disabled: state.gold < items1.CART.cost,
         onClick: function () { buyItemClick('CART'); }
       });
-      var x8Price = SH.cartX8Price(state);
-      addTile('☄☄', '推车×8', ui.cartX8Armed ? '再点确认' : (x8Price === 0 ? '免费' : String(x8Price)), {
+      var x8Price1 = SH.cartX8Price(state);
+      addTile('☄☄', '推车×8', ui.cartX8Armed ? '再点确认' : (x8Price1 === 0 ? '免费' : String(x8Price1)), {
         item: 'CART_X8',
         armed: ui.cartX8Armed,
-        disabled: state.gold < x8Price,
+        disabled: state.gold < x8Price1,
         onClick: onCartX8Tap
       });
       var shovelBtn = UI.el('button', 'item-tile shovel' + (ui.mode === 'SHOVEL' ? ' active' : ''));
@@ -725,12 +920,89 @@
       itemBar.appendChild(shovelBtn);
     }
 
+    function onGainerTap(itemId) {
+      if (!shopOpen()) return;
+      var chapter = chapterOf();
+      var limit = chapter === 2 ? D.CH2_ECONOMY.GOLD_GAINER_TOTAL_MAX : D.ECONOMY.GOLD_GAINER_TOTAL_MAX;
+      if (SH.goldGainerCount(state) >= limit) {
+        sfx('error');
+        setMessage(UI.reasonText({ reason: 'gold_gainer_already_owned' }), 'warn');
+        refreshAll();
+        return;
+      }
+      if (ui.gainerArmed !== itemId) {
+        ui.gainerArmed = itemId;
+        sfx('click');
+        setMessage('【' + D.itemSpec(chapter, itemId).name + '】再点一次确认购买（3 秒内有效）。', 'warn');
+        refreshAll();
+        setTimeout(function () {
+          if (!ui || ui.gainerArmed !== itemId) return;
+          ui.gainerArmed = null;
+          refreshAll();
+        }, 3000);
+        return;
+      }
+      ui.gainerArmed = null;
+      buyItemClick(itemId);
+    }
+
+    function buyTrap() {
+      if (!shopOpen()) return;
+      cancelModeSilent();
+      try {
+        var res = SH.buyItem(state, 'TRAP');
+        sfx('plant');
+        pushFx({ type: 'ring', row: res.trap.row, col: res.trap.col, color: '#9c7bff' });
+        setMessage('地板陷阱已布置在 ' + B.toAlgebraic(res.trap.row, res.trap.col) + '（-' + res.price +
+          ' 金币）：僵尸踩中即死，船长踩中 -' + fmtHp(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE) + ' 血。', 'success');
+        refreshAll();
+      } catch (err) {
+        sfx('error');
+        setMessage(UI.reasonText(err), 'error');
+        refreshAll();
+      }
+    }
+
+    function buyShovel(id) {
+      if (!shopOpen()) return;
+      cancelModeSilent();
+      try {
+        var res = SH.buyItem(state, id);
+        sfx('buy');
+        setMessage('购买成功：' + D.itemSpec(2, id).name + '（-' + res.price + ' 金币）。点植物铲除，返还半价。', 'success');
+        armShovelMode();
+      } catch (err) {
+        sfx('error');
+        setMessage(UI.reasonText(err), 'error');
+        refreshAll();
+      }
+    }
+
+    function armSteelMode() {
+      if (!shopOpen()) return;
+      if (SH.steelArmCount(state) >= D.CH2_ECONOMY.STEEL_ARM_MAX) {
+        sfx('error');
+        setMessage('钢铁之臂已达上限（场上最多 2 个）。', 'warn');
+        return;
+      }
+      ui.gainerArmed = null;
+      ui.cartX8Armed = false;
+      ui.mode = 'STEEL_ARM';
+      ui.pendingKind = null;
+      ui.placeHints = [];
+      clearSelection();
+      sfx('click');
+      setMessage('钢铁之臂：点击一个植物为其装备（免疫伤害、不可移动；王/后不可装备）。', 'info');
+      refreshAll();
+    }
+
     // —— 底部操作条（模式提示 / 选中植物 / 升变 / 跳过 / 调试） ——
     var MODE_HINT = {
       PLACE_PLANT: '种植模式',
       SHOVEL: '铲子模式',
       CART: '推车模式',
-      POTION_KIND: '超能药水'
+      POTION_KIND: '超能药水',
+      STEEL_ARM: '钢铁之臂'
     };
 
     function stripBtn(label, handler, opts) {
@@ -749,13 +1021,31 @@
       return row;
     }
 
+    function promoIconBtn(kind, full) {
+      var label = UI.kindLabel(kind) + (full ? '（已达场上上限）' : '') + (ui.promotionKind === kind ? '（已选择）' : '');
+      var btn = UI.el('button', 'btn tiny promo-btn' + (ui.promotionKind === kind ? ' active' : ''));
+      btn.type = 'button';
+      btn.disabled = full;
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+      btn.appendChild(UI.el('span', 'promo-glyph', D.GLYPH[kind]));
+      if (full) btn.appendChild(UI.el('span', 'promo-full', '满'));
+      btn.addEventListener('click', function () { choosePromotionKind(kind); });
+      return btn;
+    }
+
     function modeText() {
       if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) {
-        return '种植【' + UI.kindLabel(ui.pendingKind) + '】' + D.PLANTS[ui.pendingKind].cost + ' 金：点绿格种下';
+        var cost = specOf(ui.pendingKind).cost;
+        return '种植【' + UI.kindLabel(ui.pendingKind) + '】' + (cost > 0 ? cost + ' 金' : '免费') + '：点绿格种下';
       }
-      if (ui.mode === 'SHOVEL') return '铲子：点或拖到植物上铲除（半价返还）';
+      if (ui.mode === 'SHOVEL') {
+        if (chapterOf() === 2) return '铲子：点植物铲除；金铲还可点非水手长/船长僵尸强杀';
+        return '铲子：点或拖到植物上铲除（半价返还）';
+      }
       if (ui.mode === 'CART') return '小推车：点一列清除该列僵尸';
       if (ui.mode === 'POTION_KIND') return '药水：点一个兵种卡使其瞬间满级';
+      if (ui.mode === 'STEEL_ARM') return '钢铁之臂：点一个植物装备（最多 2 个，王/后不可装备）';
       return MODE_HINT[ui.mode] || '';
     }
 
@@ -777,14 +1067,10 @@
 
       if (ui.mode === 'PROMOTION_PICK') {
         panelEl.appendChild(stripRow('兵升变：选择兵种，再点白方 1-4 行绿格落子'));
-        var kindsRow = UI.el('div', 'strip-row');
+        var kindsRow = UI.el('div', 'strip-row promo-row');
         PR.VALID_TARGETS.forEach(function (kind) {
-          var full = countOnBoard(kind) >= D.PLANTS[kind].maxCount;
-          kindsRow.appendChild(stripBtn(
-            UI.kindLabel(kind) + (full ? '·满' : '') + (ui.promotionKind === kind ? ' ✓' : ''),
-            function () { choosePromotionKind(kind); },
-            { disabled: full, active: ui.promotionKind === kind }
-          ));
+          var full = countOnBoard(kind) >= specOf(kind).maxCount;
+          kindsRow.appendChild(promoIconBtn(kind, full));
         });
         panelEl.appendChild(kindsRow);
         if (ui.promotionKind) panelEl.appendChild(stripRow('点击白方 1-4 行绿色空格落子（仅空格）'));
@@ -795,14 +1081,20 @@
         var piece = B.getCell(state.board, sel.row, sel.col);
         if (piece) {
           var lv = state.species.level[piece.kind];
-          var maxT = D.TARGET_COUNTS[piece.kind][lv - 1];
+          var maxT = maxTargetsOf(piece.kind, lv);
           var srow = stripRow('【' + UI.kindLabel(piece.kind) + '】Lv' + lv + ' @' + B.toAlgebraic(sel.row, sel.col) +
             ' · 红格攻击' + (ui.moveHints.length ? ' · 蓝点移动' : ''));
-          if (ui.attackTargets.length > 0 && maxT > 1) {
+          if (ui.attackTargets.length > 0 && maxT > 1 && !isImmediateAttack(piece.kind, lv)) {
             srow.appendChild(stripBtn('发射 ' + ui.picked.length + '/' + maxT, function () {
               var p = B.getCell(state.board, sel.row, sel.col);
               if (p) fireAttack(p, ui.picked.slice());
             }, { primary: true, disabled: ui.picked.length < 1 }));
+          }
+          if (chapterOf() === 2 && piece.kind === KIND.BISHOP && lv >= 3 && ui.attackTargets.length > 0) {
+            srow.appendChild(stripBtn('四向齐射', function () {
+              var p = B.getCell(state.board, sel.row, sel.col);
+              if (p) fireAttack(p, [], { mode: 'volley' });
+            }, { primary: true }));
           }
           srow.appendChild(stripBtn('取消', cancelMode));
           panelEl.appendChild(srow);
@@ -822,14 +1114,15 @@
       if (ui.debugOn) {
         var drow = UI.el('div', 'strip-row');
         drow.appendChild(stripBtn('+999999 金币', function () {
-          state.gold += D.ECONOMY.DEBUG_GOLD_GRANT;
+          var grant = D.economyForChapter(chapterOf()).DEBUG_GOLD_GRANT;
+          state.gold += grant;
           ui.debugUsed = true;
           sfx('coin');
-          setMessage('调试：金币 +' + D.ECONOMY.DEBUG_GOLD_GRANT, 'warn');
+          setMessage('调试：金币 +' + grant, 'warn');
           refreshAll();
         }));
         drow.appendChild(stripBtn('等级重置', function () {
-          var fresh = U.createSpeciesLevels();
+          var fresh = U.createSpeciesLevels(chapterOf());
           Object.keys(fresh.level).forEach(function (k) {
             state.species.level[k] = fresh.level[k];
             state.species.energy[k] = fresh.energy[k];
@@ -840,7 +1133,7 @@
           refreshAll();
         }));
         var selJump = UI.el('select', 'debug-select');
-        for (var i = 1; i <= D.TOTAL_LEVELS; i += 1) {
+        for (var i = 1; i <= D.totalLevels(chapterOf()); i += 1) {
           var opt = UI.el('option');
           opt.value = String(i);
           opt.textContent = '第 ' + i + ' 天';
@@ -891,7 +1184,7 @@
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无捕获 */ }
       var piece = B.getCell(state.board, sq.row, sq.col);
       var plantPiece = !!piece && piece.owner === D.OWNER.PLANT;
-      var fighter = plantPiece && piece.kind !== KIND.KING;
+      var fighter = plantPiece && (piece.kind !== KIND.KING || chapterOf() === 2);
       var layoutDrag = state.phase === PHASE.PLACEMENT && state.preChoice === PRE.LAYOUT && plantPiece;
       var strikeDrag = state.phase === PHASE.PLACEMENT && state.preChoice === null && fighter && ui.mode === 'IDLE';
       var actionDrag = state.phase === PHASE.PLAYER_TURN && fighter && !state.playerActed && ui.mode === 'IDLE';
@@ -981,13 +1274,7 @@
             sfx('turn');
             autoSaveIfPossible();
           }
-          var dLv = state.species.level[attacker.kind];
-          var dMaxT = D.TARGET_COUNTS[attacker.kind][dLv - 1];
-          var dSliding = attacker.kind === KIND.BISHOP || attacker.kind === KIND.ROOK || attacker.kind === KIND.QUEEN;
-          var dPicked = (dSliding && dMaxT > 1)
-            ? R.targetsAlongRay(attacker, ui.attackTargets, drop, dMaxT)
-            : [{ row: drop.row, col: drop.col }];
-          fireAttack(attacker, dPicked);
+          fireAttack(attacker, targetsFromClick(attacker, drop));
           return;
         }
         if (dMode === 'action' && drop && inList(ui.moveHints, drop)) {
@@ -1043,6 +1330,23 @@
       cancelMode();
     });
 
+    // 点击/拖放一个目标时的目标集合：第二章象穿透、车冲锋、后处决由战斗层展开
+    function targetsFromClick(attacker, drop) {
+      var level = state.species.level[attacker.kind];
+      if (chapterOf() !== 2) {
+        var maxT = maxTargetsOf(attacker.kind, level);
+        var sliding = attacker.kind === KIND.BISHOP || attacker.kind === KIND.ROOK || attacker.kind === KIND.QUEEN;
+        return (sliding && maxT > 1)
+          ? R.targetsAlongRay(attacker, ui.attackTargets, drop, maxT)
+          : [{ row: drop.row, col: drop.col }];
+      }
+      if (attacker.kind === KIND.QUEEN && level >= 2) {
+        var front = R.queenExecuteTargets(attacker, state.board, level, 2);
+        if (inList(front, drop)) return front;
+      }
+      return [{ row: drop.row, col: drop.col }];
+    }
+
     // 单击（pointerup 且未拖动）；同一格 340ms 内二击 = 双击
     function handleTap(sq) {
       if (!state || ui.locked || ui.transitioning || replay.isActive() || UI.isModalOpen()) return;
@@ -1065,15 +1369,26 @@
       if (!strikeReady && !playerReady) return false;
       if (ui.mode !== 'IDLE' || ui.selected) return false;
       var best = null;
+      var chapter = chapterOf();
       B.listPieces(state.board).forEach(function (p) {
-        if (p.owner !== D.OWNER.PLANT || p.kind === KIND.KING) return;
+        if (p.owner !== D.OWNER.PLANT) return;
+        if (p.kind === KIND.KING && chapter !== 2) return;
         var lvl = state.species.level[p.kind];
-        var targets = R.playerAttackTargets(p, state.board, lvl);
+        var targets = R.playerAttackTargets(p, state.board, lvl, chapter);
         if (!inList(targets, sq)) return;
-        var maxT = D.TARGET_COUNTS[p.kind][lvl - 1];
-        var sliding = p.kind === KIND.BISHOP || p.kind === KIND.ROOK || p.kind === KIND.QUEEN;
-        var picked = (sliding && maxT > 1) ? R.targetsAlongRay(p, targets, sq, maxT) : [sq];
-        var score = C.plantAttackAt(p.kind, lvl) * 100 + picked.length;
+        var picked;
+        if (chapter === 2) {
+          picked = targetsFromClick(p, sq);
+          if (p.kind === KIND.QUEEN && lvl >= 2) {
+            var front = R.queenExecuteTargets(p, state.board, lvl, 2);
+            if (inList(front, sq)) picked = front;
+          }
+        } else {
+          var maxT = maxTargetsOf(p.kind, lvl);
+          var sliding = p.kind === KIND.BISHOP || p.kind === KIND.ROOK || p.kind === KIND.QUEEN;
+          picked = (sliding && maxT > 1) ? R.targetsAlongRay(p, targets, sq, maxT) : [sq];
+        }
+        var score = C.plantAttackAt(p.kind, lvl, chapter) * 100 + picked.length;
         if (!best || score > best.score) best = { piece: p, picked: picked, score: score };
       });
       if (!best) {
@@ -1137,6 +1452,11 @@
         return;
       }
 
+      if (ui.mode === 'STEEL_ARM') {
+        trySteelArm(sq);
+        return;
+      }
+
       if (state.phase === PHASE.PLACEMENT) {
         handlePlacementClick(sq, cell);
         return;
@@ -1154,7 +1474,7 @@
       if (state.preChoice === PRE.LAYOUT) { layoutClick(sq, cell); return; }
 
       if (cell && cell.owner === D.OWNER.PLANT) {
-        if (cell.kind === KIND.KING) {
+        if (cell.kind === KIND.KING && chapterOf() !== 2) {
           setMessage('王不能行动，只能镇守底线。', 'info');
           return;
         }
@@ -1191,7 +1511,7 @@
 
       var sel = ui.selected;
       if (cell && cell.owner === D.OWNER.PLANT) {
-        if (cell.kind === KIND.KING) {
+        if (cell.kind === KIND.KING && chapterOf() !== 2) {
           if (sel) clearSelection();
           setMessage('王不能攻击或移动。', 'info');
           refreshAll();
@@ -1219,11 +1539,18 @@
         var attacker = B.getCell(state.board, sel.row, sel.col);
         if (!attacker) { clearSelection(); refreshAll(); return; }
         var level = state.species.level[attacker.kind];
-        var maxT = D.TARGET_COUNTS[attacker.kind][level - 1];
-        var sliding = attacker.kind === KIND.BISHOP || attacker.kind === KIND.ROOK || attacker.kind === KIND.QUEEN;
-        if (sliding && maxT > 1) {
-          fireAttack(attacker, R.targetsAlongRay(attacker, ui.attackTargets, sq, maxT));
-          return;
+        var maxT = maxTargetsOf(attacker.kind, level);
+        if (chapterOf() === 2) {
+          if (isImmediateAttack(attacker.kind, level)) {
+            fireAttack(attacker, targetsFromClick(attacker, sq));
+            return;
+          }
+        } else {
+          var sliding = attacker.kind === KIND.BISHOP || attacker.kind === KIND.ROOK || attacker.kind === KIND.QUEEN;
+          if (sliding && maxT > 1) {
+            fireAttack(attacker, R.targetsAlongRay(attacker, ui.attackTargets, sq, maxT));
+            return;
+          }
         }
         var idx = ui.picked.findIndex(function (p) { return p.row === sq.row && p.col === sq.col; });
         if (idx >= 0) ui.picked.splice(idx, 1);
@@ -1254,14 +1581,17 @@
 
     function selectPlant(piece) {
       var level = state.species.level[piece.kind];
+      var chapter = chapterOf();
       ui.selected = { row: piece.row, col: piece.col };
       ui.picked = [];
-      ui.attackTargets = R.playerAttackTargets(piece, state.board, level);
-      ui.moveHints = R.playerLegalMoves(piece, state.board, level);
+      ui.attackTargets = R.playerAttackTargets(piece, state.board, level, chapter);
+      ui.moveHints = R.playerLegalMoves(piece, state.board, level, chapter);
       sfx('click2');
       var bits = ['【' + UI.kindLabel(piece.kind) + '】Lv' + level];
       if (ui.attackTargets.length) bits.push('红格攻击');
       if (ui.moveHints.length) bits.push('蓝点移动');
+      if (chapter === 2 && piece.kind === KIND.BISHOP && level >= 3) bits.push('可点「四向齐射」');
+      if (chapter === 2 && piece.kind === KIND.QUEEN && level >= 2) bits.push('正前方两格自动处决');
       setMessage(bits.join(' · ') + '（可拖到目标松开释放；右键或再点自身取消）', 'info');
       refreshAll();
     }
@@ -1356,18 +1686,56 @@
       runZombiePhase();
     }
 
-    function fireAttack(attacker, targets) {
+    function motionPiece(piece) {
+      return {
+        id: piece.id,
+        kind: piece.kind,
+        owner: piece.owner,
+        armored: !!piece.armored,
+        hp: 0,
+        maxHp: 0
+      };
+    }
+
+    function rookChargeMotionPath(ev, charges) {
+      var origin = { row: ev.from.row, col: ev.from.col };
+      var cells = ev.path || [{ row: ev.to.row, col: ev.to.col }];
+      var end = cells[cells.length - 1] || origin;
+      var out = [origin].concat(cells);
+      var hold = [{ row: end.row, col: end.col }];
+      var back = cells.slice(0, -1).reverse().concat([origin]);
+      var cycle = out.concat(hold, back);
+      var full = cycle.slice();
+      for (var i = 1; i < (charges || 1); i += 1) full = full.concat(cycle.slice(1));
+      return { path: full, segments: Math.max(1, full.length - 1) };
+    }
+
+    function fireAttack(attacker, targets, opts) {
+      opts = opts || {};
+      var chapter = chapterOf();
       var level = state.species.level[attacker.kind];
-      var maxT = D.TARGET_COUNTS[attacker.kind][level - 1];
-      if (!targets.length || targets.length > maxT) {
+      var maxT = maxTargetsOf(attacker.kind, level);
+      var volley = opts.mode === 'volley';
+      var countOk;
+      if (volley) {
+        countOk = attacker.kind === KIND.BISHOP && level >= 3;
+      } else if (chapter === 2 && (attacker.kind === KIND.BISHOP ||
+          (attacker.kind === KIND.ROOK && level >= 2))) {
+        countOk = targets.length === 1;
+      } else if (chapter === 2 && attacker.kind === KIND.QUEEN && level >= 2) {
+        countOk = targets.length >= 1 && targets.length <= 2;
+      } else {
+        countOk = targets.length >= 1 && targets.length <= maxT;
+      }
+      if (!countOk) {
         sfx('error');
-        setMessage('目标数不对：最多可选 ' + maxT + ' 个。', 'error');
+        setMessage(volley ? '四向齐射需要象达到 3 级。' : '目标数不对：最多可选 ' + Math.max(1, maxT) + ' 个。', 'error');
         return;
       }
       var atkPos = { row: attacker.row, col: attacker.col };
       var res;
       try {
-        res = PROG.playerAttackAction(state, atkPos, targets);
+        res = PROG.playerAttackAction(state, atkPos, targets, { mode: opts.mode });
       } catch (err) {
         sfx('error');
         setMessage(UI.reasonText(err), 'error');
@@ -1375,29 +1743,144 @@
         return;
       }
       sfx('shoot');
-      var dmg = C.plantAttackAt(attacker.kind, level);
+      var dmg = C.plantAttackAt(attacker.kind, level, chapter);
+      var hadCharge = false;
+      var hadExecute = false;
+      var hadVolley = volley;
+      var animMs = 0;
+      var hasChargeEvent = (res.events || []).some(function (ev) { return ev.type === 'charge'; });
       (res.events || []).forEach(function (ev) {
         if (ev.type === 'impact') {
-          pushFx({ type: 'beam', from: atkPos, to: ev.at, color: '#ffe558' });
-          pushFx({ type: 'ring', row: ev.at.row, col: ev.at.col, color: '#ffb84d' });
-          pushFx({ type: 'float', row: ev.at.row, col: ev.at.col, text: '-' + fmtHp(ev.damage), color: '#ffd166' });
+          if (chapter !== 2) pushFx({ type: 'beam', from: atkPos, to: ev.at, color: '#ffe558' });
+          // 冲锋命中特效跟随车的位置延迟播放，避免在起步瞬间全部弹出
+          if (!hasChargeEvent) {
+            pushFx({ type: 'ring', row: ev.at.row, col: ev.at.col, color: '#ffb84d' });
+            pushFx({ type: 'float', row: ev.at.row, col: ev.at.col, text: '-' + fmtHp(ev.damage), color: '#ffd166' });
+          }
+        } else if (ev.type === 'beam') {
+          pushFx({ type: 'beam', from: ev.from, to: ev.to, color: ev.mode === 'volley' ? '#ffb5ff' : '#ffe558' });
         } else if (ev.type === 'knockback') {
           pushFx({ type: 'beam', from: atkPos, to: ev.from, color: '#ffe558' });
           pushFx({ type: 'ring', row: ev.from.row, col: ev.from.col, color: '#9c7bff' });
           pushFx({ type: 'float', row: ev.from.row, col: ev.from.col, text: '击退!', color: '#c9a7ff' });
+          var kbMoves = ev.moved || [];
+          kbMoves.forEach(function (mv, i) {
+            var d = i * 55;
+            pushFx({
+              type: 'move',
+              piece: { id: mv.id, kind: mv.kind, owner: mv.owner || D.OWNER.ZOMBIE, hp: 0, maxHp: 0 },
+              path: [mv.from, mv.to],
+              dur: 220,
+              delay: d,
+              hideId: mv.id,
+              hideLead: d
+            });
+            animMs = Math.max(animMs, d + 220);
+          });
+          (ev.dead || []).forEach(function (dd, i) {
+            var d2 = (kbMoves.length + i) * 55;
+            pushFx({
+              type: 'move',
+              piece: { id: dd.id, kind: dd.kind, owner: dd.owner || D.OWNER.ZOMBIE, hp: 0, maxHp: 0 },
+              path: [dd.from, dd.to],
+              dur: 280,
+              delay: d2,
+              fade: true
+            });
+            animMs = Math.max(animMs, d2 + 280);
+          });
+        } else if (ev.type === 'charge') {
+          hadCharge = true;
+          pushFx({ type: 'beam', from: ev.from, to: ev.to, color: '#8fd1ff' });
+          var motion = rookChargeMotionPath(ev, ev.charges);
+          var chargeDur = Math.min(1100, 260 + motion.segments * 40);
+          pushFx({
+            type: 'move',
+            piece: motionPiece(attacker),
+            path: motion.path,
+            dur: chargeDur,
+            hideId: attacker.id
+          });
+          animMs = Math.max(animMs, chargeDur);
+          var pathCells = ev.path || [];
+          (ev.hits || []).forEach(function (hit) {
+            var idx = 0;
+            for (var pi = 0; pi < pathCells.length; pi += 1) {
+              if (pathCells[pi].row === hit.row && pathCells[pi].col === hit.col) { idx = pi; break; }
+            }
+            var at = chargeDur * ((idx + 1) / motion.segments);
+            pushFx({ type: 'ring', row: hit.row, col: hit.col, color: '#8fd1ff', delay: at });
+            pushFx({ type: 'float', row: hit.row, col: hit.col, text: '-' + fmtHp(hit.damage), color: '#bfe6ff', delay: at });
+          });
+          pushFx({ type: 'float', row: ev.to.row, col: ev.to.col, text: '冲锋!', color: '#8fd1ff', delay: chargeDur * 0.42 });
+        } else if (ev.type === 'execute') {
+          hadExecute = true;
+          pushFx({ type: 'ring', row: ev.at.row, col: ev.at.col, color: '#ff4d4d' });
+          pushFx({ type: 'float', row: ev.at.row, col: ev.at.col, text: '处决!', color: '#ff8a7a' });
+        } else if (ev.type === 'recoil_move') {
+          pushFx({
+            type: 'move',
+            piece: motionPiece(attacker),
+            path: [ev.from, ev.to],
+            dur: 240,
+            hideId: attacker.id
+          });
+          animMs = Math.max(animMs, 240);
+          pushFx({ type: 'ring', row: ev.to.row, col: ev.to.col, color: '#c9a7ff', delay: 160 });
+          pushFx({ type: 'float', row: ev.to.row, col: ev.to.col, text: '反冲', color: '#c9a7ff', delay: 160 });
+        } else if (ev.type === 'recoil_death') {
+          pushFx({
+            type: 'move',
+            piece: motionPiece(attacker),
+            path: [ev.from, ev.to || ev.from],
+            dur: 320,
+            fade: true
+          });
+          animMs = Math.max(animMs, 340);
+          pushFx({ type: 'ring', row: ev.from.row, col: ev.from.col, color: '#ff6a55' });
+          pushFx({ type: 'float', row: ev.from.row, col: ev.from.col, text: '坠海!', color: '#ff6a55', delay: 180 });
+          pushFx({ type: 'shake', delay: 120 });
         }
       });
+      if (hadCharge) sfx('charge');
+      if (hadExecute) sfx('execute');
+      if (hadVolley) sfx('volley');
       if (res.killed.length > 0) {
         pushFx({ type: 'shake' });
         setTimeout(function () { sfx('die'); }, 80);
       }
-      var msg = '【' + UI.kindLabel(attacker.kind) + '】攻击 ' + targets.length + ' 个目标（-' + fmtHp(dmg) + '）';
+      var hitCount = (res.events || []).filter(function (ev) {
+        return ev.type === 'impact' || ev.type === 'execute';
+      }).length;
+      var msg;
+      if (hadVolley) msg = '【象】四向齐射，命中 ' + hitCount + ' 个目标（-' + fmtHp(dmg) + '）';
+      else if (hadCharge) msg = '【车】冲锋，横扫路径上的僵尸';
+      else if (hadExecute) msg = '【后】处决正前方两格目标';
+      else if (chapter === 2 && attacker.kind === KIND.BISHOP) msg = '【象】射线穿透（-' + fmtHp(dmg) + '）';
+      else msg = '【' + UI.kindLabel(attacker.kind) + '】攻击 ' + targets.length + ' 个目标（-' + fmtHp(dmg) + '）';
       if (res.killed.length) msg += ' · 击杀 ' + res.killed.length;
       if (res.knocked.length) msg += ' · 击退 ' + res.knocked.length;
+      if (res.lost.length) msg += ' · 反冲坠海 ' + res.lost.length;
+      if (res.bossTransform) {
+        msg += ' · 船长变身！';
+        (res.bossTransform.spawned || []).forEach(function (sp) {
+          pushFx({ type: 'ring', row: sp.row, col: sp.col, color: '#ff7a4d' });
+        });
+        sfx('summon');
+      }
       setMessage(msg, res.killed.length ? 'warn' : 'success');
       clearSelection();
+      if (animMs > 0 && !res.ended) ui.locked = true;
       refreshAll();
       if (res.ended) { handleWaveCleared(); return; }
+      if (animMs > 0) {
+        var token = actionToken;
+        setTimeout(function () {
+          if (token !== actionToken) return;
+          runZombiePhase();
+        }, Math.min(1350, animMs + 80));
+        return;
+      }
       runZombiePhase();
     }
 
@@ -1493,18 +1976,29 @@
       }, 950);
     }
 
+    function chapterMapName(no) {
+      var ch = D.CHAPTERS[(no || 1) - 1];
+      return ch ? ch.theme : '';
+    }
+
     function finishAdventure() {
       meta.chaptersCleared = meta.chaptersCleared || {};
       meta.chaptersCleared[state.chapter || 1] = true;
-      meta.bestDay = Math.max(meta.bestDay, D.TOTAL_LEVELS);
+      meta.bestDay = Math.max(meta.bestDay, D.totalLevels(chapterOf()));
       var score = PROG.computeScore(state);
       if (score > meta.bestScore) meta.bestScore = score;
       saveMetaSafe();
       saveToBoundSlot();
       sfx('win');
-      setMessage('第 ' + (state.chapter || 1) + ' 章 · 20 天全部通关！', 'success');
+      setMessage('第 ' + (state.chapter || 1) + ' 章「' + chapterMapName(state.chapter || 1) + '」20 天全部通关！', 'success');
       refreshAll();
-      showResult();
+      ui.locked = true;
+      var story = D.STORY && D.STORY[state.chapter || 1];
+      if (story && story.ending) {
+        openStoryModal(story.ending, '查看结算', showResult);
+      } else {
+        showResult();
+      }
     }
 
     // —— 结果结算 ——
@@ -1521,19 +2015,24 @@
       var isWin = state.result === 'WON';
       var chapterNo = state.chapter || 1;
       var wrap = UI.el('div', 'result-body');
+      var totalDays = D.totalLevels(chapterOf());
       wrap.appendChild(UI.el('p', 'result-sub', isWin
-        ? '你完成了第 ' + chapterNo + ' 章全部 20 天，下一章已解锁（内容制作中，敬请期待）。'
+        ? (chapterNo === 1
+          ? '你完成了第 1 章「' + chapterMapName(1) + '」全部 20 天，第 2 章「激情轮船」已解锁！'
+          : '你完成了第 ' + chapterNo + ' 章「' + chapterMapName(chapterNo) + '」全部 20 天，下一章内容制作中，敬请期待。')
         : '你的王倒下了。调整阵型与升级路线，再来一次！'));
 
       var stats = UI.el('div', 'result-stats');
-      stats.appendChild(kvRow('到达天数', '第 ' + state.level + ' 天 / ' + D.TOTAL_LEVELS));
+      stats.appendChild(kvRow('到达天数', '第 ' + state.level + ' 天 / ' + totalDays));
       stats.appendChild(kvRow('击杀僵尸', state.stats.kills));
       stats.appendChild(kvRow('剩余金币', state.gold));
       var score = PROG.computeScore(state);
       if (isWin) {
-        var e = D.ECONOMY;
-        stats.appendChild(kvRow('清关分', D.TOTAL_LEVELS + ' × ' + e.SCORE_PER_LEVEL));
+        var e = D.economyForChapter(chapterOf());
+        stats.appendChild(kvRow('清关分', totalDays + ' × ' + e.SCORE_PER_LEVEL));
         stats.appendChild(kvRow('击杀分', state.stats.kills + ' × ' + e.SCORE_PER_KILL));
+        var liq = PROG.liquidationValue(state);
+        if (liq > 0) stats.appendChild(kvRow('植物清算', liq));
         stats.appendChild(kvRow('通关奖金', e.SCORE_WIN_BONUS));
       }
       stats.appendChild(kvRow('总得分', score));
@@ -1592,12 +2091,22 @@
 
     function armShovelMode() {
       if (!shopOpen()) return;
+      ui.gainerArmed = null;
+      ui.cartX8Armed = false;
       ui.mode = 'SHOVEL';
       ui.pendingKind = null;
       ui.placeHints = [];
       clearSelection();
       sfx('click');
-      setMessage('铲子：点击目标植物，或把铲子拖到植物上铲除（半价返还，王不可铲除）。', 'info');
+      var shovel = state.chapterState && state.chapterState.shovel;
+      var shovelMsg = '铲子：点击目标植物，或把铲子拖到植物上铲除（半价返还，王不可铲除）。';
+      if (shovel && shovel.type === 'SHOVEL_GOLD') {
+        shovelMsg = '金铲：点击植物铲除（半价返还）；也可点击非水手长 / 船长僵尸强杀，剩余强杀 ' +
+          shovel.goldKills + ' 次。';
+      } else if (shovel && shovel.usesLeft > 0) {
+        shovelMsg = '铲子：点击目标植物铲除（半价返还，王不可铲除）；剩余 ' + shovel.usesLeft + ' 次。';
+      }
+      setMessage(shovelMsg, 'info');
       refreshAll();
     }
 
@@ -1687,7 +2196,7 @@
       }
       sfx('plant');
       pushFx({ type: 'ring', row: sq.row, col: sq.col, color: '#8fd14f' });
-      setMessage('种植成功：【' + UI.kindLabel(kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，-' + D.PLANTS[kind].cost + ' 金币。', 'success');
+      setMessage('种植成功：【' + UI.kindLabel(kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) + '，-' + specOf(kind).cost + ' 金币。', 'success');
       ui.mode = 'IDLE';
       ui.pendingKind = null;
       ui.placeHints = [];
@@ -1725,6 +2234,7 @@
       ui.placeHints = [];
       ui.energyConfirmKind = null;
       ui.cartX8Armed = false;
+      ui.gainerArmed = null;
       clearSelection();
       lastPointer.x = e.clientX;
       lastPointer.y = e.clientY;
@@ -1732,7 +2242,7 @@
       if (kind === KIND.KING) {
         setMessage('拖动【王】到白方 1-4 行空格放下。', 'info');
       } else {
-        setMessage('拖动【' + UI.kindLabel(kind) + '】到棋盘绿格种下（' + D.PLANTS[kind].cost + ' 金）。', 'info');
+        setMessage('拖动【' + UI.kindLabel(kind) + '】到棋盘绿格种下（' + specOf(kind).cost + ' 金）。', 'info');
       }
       refreshAll();
     }
@@ -1743,11 +2253,13 @@
       ui.dragItem = { id: id };
       ui.dragKind = null;
       ui.cartX8Armed = false;
+      ui.gainerArmed = null;
       lastPointer.x = e.clientX;
       lastPointer.y = e.clientY;
       sfx('click');
       if (id === 'SUPER_POTION') setMessage('药水：拖到兵种卡上，使其瞬间满级。', 'info');
       else if (id === 'CART') setMessage('推车：拖到棋盘某一列，清除该列僵尸。', 'info');
+      else if (id === 'STEEL_ARM') setMessage('钢铁之臂：拖到一个植物上装备（王/后不可装备）。', 'info');
       else setMessage('推车×8：拖到棋盘任意处，清空全屏僵尸！', 'info');
       refreshAll();
     }
@@ -1758,7 +2270,7 @@
         var tileEl = el && el.closest ? el.closest('.species-tile[data-kind]') : null;
         if (!tileEl) { setMessage('已取消药水。', 'info'); refreshAll(); return; }
         var kind = tileEl.dataset.kind;
-        if (kind === KIND.KING) {
+        if (kind === KIND.KING && chapterOf() !== 2) {
           sfx('error');
           setMessage('王不能使用药水。', 'warn');
           refreshAll();
@@ -1771,11 +2283,68 @@
       if (!sq) { setMessage('已取消。', 'info'); refreshAll(); return; }
       if (id === 'CART') { buyCartColumn(sq.col); return; }
       if (id === 'CART_X8') { buyItemClick('CART_X8'); return; }
+      if (id === 'STEEL_ARM') { trySteelArm(sq); return; }
       refreshAll();
+    }
+
+    function trySteelArm(sq) {
+      if (!state || !ui) return;
+      if (!shopOpen()) return;
+      try {
+        var res = SH.buyItem(state, 'STEEL_ARM', { row: sq.row, col: sq.col });
+        sfx('buy');
+        pushFx({ type: 'ring', row: sq.row, col: sq.col, color: '#b9c8d8' });
+        setMessage('已装备钢铁之臂：' + UI.kindLabel(B.getCell(state.board, sq.row, sq.col).kind) +
+          ' @ ' + B.toAlgebraic(sq.row, sq.col) + '（-' + res.price + ' 金币，场上 ' +
+          SH.steelArmCount(state) + '/' + D.CH2_ECONOMY.STEEL_ARM_MAX + '）', 'success');
+        if (SH.steelArmCount(state) >= D.CH2_ECONOMY.STEEL_ARM_MAX) ui.mode = 'IDLE';
+        refreshAll();
+      } catch (err) {
+        sfx('error');
+        setMessage(UI.reasonText(err), 'warn');
+        refreshAll();
+      }
     }
 
     function tryShovel(sq) {
       var piece = B.getCell(state.board, sq.row, sq.col);
+      if (!state) return;
+      if (chapterOf() === 2) {
+        if (piece && piece.owner === D.OWNER.ZOMBIE) {
+          try {
+            var killed = SH.goldKillZombie(state, sq.row, sq.col);
+            sfx('slay');
+            pushFx({ type: 'ring', row: sq.row, col: sq.col, color: '#ffd94d' });
+            pushFx({ type: 'float', row: sq.row, col: sq.col, text: '强杀!', color: '#ffe27a' });
+            setMessage('金铲强杀【' + UI.kindLabel(killed.piece.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) +
+              '，剩余强杀 ' + killed.goldKills + ' 次。', 'success');
+            var ended = PROG.checkEndOfLevel(state);
+            refreshAll();
+            if (ended && state.phase === PHASE.WON) handleWaveCleared();
+          } catch (err) {
+            sfx('error');
+            setMessage(UI.reasonText(err), 'warn');
+          }
+          return;
+        }
+        try {
+          var res = SH.useShovelOnPlant(state, sq.row, sq.col);
+          sfx('buy');
+          pushFx({ type: 'ring', row: sq.row, col: sq.col, color: '#c9a7ff' });
+          var left = res.shovel ? (res.shovel.type === 'SHOVEL_GOLD' ? '无限' :
+            (res.shovel.usesLeft > 0 ? res.shovel.usesLeft + ' 次' : '0 次')) : '已用完';
+          setMessage('已铲除【' + UI.kindLabel(res.piece.kind) + '】@ ' + B.toAlgebraic(sq.row, sq.col) +
+            '，返还 ' + res.refund + ' 金币；铲子剩余：' + left + '。', 'success');
+          if (!res.shovel) ui.mode = 'IDLE';
+          ui.dragShovel = false;
+          clearSelection();
+          refreshAll();
+        } catch (err) {
+          sfx('error');
+          setMessage(UI.reasonText(err), 'warn');
+        }
+        return;
+      }
       try {
         var refund = SH.sellPlant(state, sq.row, sq.col);
         sfx('buy');
@@ -1809,10 +2378,15 @@
 
     function onCartX8Tap() {
       if (!shopOpen()) return;
+      ui.gainerArmed = null;
       if (ui.cartX8Armed) { buyItemClick('CART_X8'); return; }
       ui.cartX8Armed = true;
       sfx('click');
-      setMessage('推车×8：清空全屏僵尸直接过关。再点一次确认，或直接把推车×8拖到棋盘上触发。', 'warn');
+      if (chapterOf() === 2 && state.level === 20) {
+        setMessage('推车×8：第 20 天首次使用会清空召唤物并将船长打入变身；再点一次确认。', 'warn');
+      } else {
+        setMessage('推车×8：清空全屏僵尸直接过关。再点一次确认，或直接把推车×8拖到棋盘上触发。', 'warn');
+      }
       refreshAll();
       setTimeout(function () {
         if (!ui || !ui.cartX8Armed) return;
@@ -1823,27 +2397,46 @@
 
     function buyItemClick(itemId) {
       if (!shopOpen()) return;
+      var chapter = chapterOf();
+      var spec = D.itemSpec(chapter, itemId);
+      if (!spec) return;
       if (itemId === 'SUPER_POTION') {
         ui.cartX8Armed = false;
+        ui.gainerArmed = null;
         ui.mode = 'POTION_KIND';
         ui.pendingKind = null;
         ui.placeHints = [];
         ui.cartCol = 0;
         clearSelection();
         sfx('click');
-        setMessage('超能药水（' + D.ITEMS.SUPER_POTION.cost + ' 金币）：点一个兵种卡使其瞬间满级，也可以把药水直接拖到兵种卡上。', 'info');
+        setMessage(spec.name + '（' + spec.cost + ' 金币）：点一个兵种卡使其瞬间满级' +
+          (chapter === 2 ? '（可对王使用）' : '') + '，也可以把药水直接拖到兵种卡上。', 'info');
         refreshAll();
         return;
       }
       if (itemId === 'CART') {
+        if (chapter === 2 && state.level === 20) {
+          sfx('error');
+          setMessage('第 20 天船长甲板禁止使用小推车。', 'warn');
+          return;
+        }
         ui.cartX8Armed = false;
+        ui.gainerArmed = null;
         ui.mode = 'CART';
         ui.pendingKind = null;
         ui.placeHints = [];
         clearSelection();
         sfx('click');
-        setMessage('小推车（' + D.ITEMS.CART.cost + ' 金币）：点击要清除的列，或把推车拖到棋盘该列上。', 'info');
+        setMessage('小推车（' + spec.cost + ' 金币）：点击要清除的列，或把推车拖到棋盘该列上。', 'info');
         refreshAll();
+        return;
+      }
+      if (itemId === 'STEEL_ARM') {
+        armSteelMode();
+        return;
+      }
+      if (chapter === 2 && (itemId === 'SHOVEL_WOOD' || itemId === 'SHOVEL_IRON' || itemId === 'SHOVEL_GOLD')) {
+        buyShovel(itemId);
         return;
       }
       cancelModeSilent();
@@ -1860,10 +2453,19 @@
 
     function afterItemPurchase(res) {
       sfx('buy');
-      var msg = '购买成功：' + D.ITEMS[res.itemId].name + (res.price > 0 ? '（-' + res.price + ' 金币）' : '（免费）');
+      var spec = D.itemSpec(chapterOf(), res.itemId);
+      var msg = '购买成功：' + (spec ? spec.name : res.itemId) + (res.price > 0 ? '（-' + res.price + ' 金币）' : '（免费）');
       if (res.clearedZombies > 0) {
         msg += '，清除 ' + res.clearedZombies + ' 只僵尸';
         pushFx({ type: 'shake' });
+      }
+      if (res.bossTransform) {
+        msg += '；船长 HP 归零，变身！新一批僵尸涌上甲板';
+        pushFx({ type: 'shake' });
+        (res.bossTransform.spawned || []).forEach(function (sp) {
+          pushFx({ type: 'ring', row: sp.row, col: sp.col, color: '#ff7a4d' });
+        });
+        sfx('summon');
       }
       setMessage(msg, 'success');
       if (res.clearedZombies > 0) {
@@ -1889,6 +2491,7 @@
       ui.dragBean = false;
       ui.dragItem = null;
       ui.cartX8Armed = false;
+      ui.gainerArmed = null;
       ui.energyConfirmKind = null;
     }
 
@@ -2015,6 +2618,7 @@
       if (audio) audio.unlock();
       var next = !(audio ? audio.isMuted() : meta.muted);
       if (audio) audio.setMuted(next);
+      if (audio && !next && state && audio.startBgm) audio.startBgm(state.chapter);
       meta.muted = next;
       saveMetaSafe();
       updateSoundBtn();
@@ -2067,7 +2671,9 @@
       if (!state || !ui) return;
       var shovelEl = e.target.closest('.item-tile.shovel');
       if (shovelEl) {
-        if (shopOpen()) shovelProbe = { x: e.clientX, y: e.clientY };
+        var shovelActive = chapterOf() !== 2 ||
+          (!!SH.activeShovel(state) && shovelEl.classList.contains('active'));
+        if (shopOpen() && shovelActive) shovelProbe = { x: e.clientX, y: e.clientY };
         return;
       }
       var itemEl = e.target.closest('.item-tile[data-item]');
@@ -2104,7 +2710,7 @@
             !ui.locked && !ui.transitioning && !UI.isModalOpen() && !replay.isActive();
           if (kind !== KIND.KING && shopOpen() && ui.mode !== 'POTION_KIND' &&
               (ui.mode === 'IDLE' || ui.mode === 'PLACE_PLANT')) {
-            if (countOnBoard(kind) >= D.PLANTS[kind].maxCount) {
+            if (countOnBoard(kind) >= specOf(kind).maxCount) {
               sfx('error');
               setMessage(UI.kindLabel(kind) + ' 已达场上数量上限。', 'warn');
               tilePress = null;

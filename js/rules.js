@@ -57,33 +57,128 @@
     return out;
   }
 
-  function playerAttackCandidates(piece, board, level) {
+  function pieceChapter(piece, chapter) {
+    return chapter || (piece && piece.chapter) || 1;
+  }
+
+  function dedupeSquares(list) {
+    var seen = {};
+    return list.filter(function (sq) {
+      var key = sq.row + ':' + sq.col;
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    });
+  }
+
+  function occupiedByEnemy(piece, board, row, col) {
+    if (!B.isInBounds(row, col)) return false;
+    var cell = B.getCell(board, row, col);
+    return !!cell && cell.owner !== piece.owner;
+  }
+
+  function frontTwoCells(piece) {
+    return [
+      { row: piece.row + forwardDir(piece), col: piece.col },
+      { row: piece.row + forwardDir(piece) * 2, col: piece.col }
+    ];
+  }
+
+  function queenExecuteTargets(piece, board, level, chapter) {
+    if (pieceChapter(piece, chapter) !== 2 || level < 2) return [];
+    return frontTwoCells(piece).filter(function (sq) {
+      return occupiedByEnemy(piece, board, sq.row, sq.col);
+    });
+  }
+
+  function bishopVolleyTargets(piece, board) {
+    var all = raySquares(piece, board, BISHOP_DIRS, Infinity);
+    var seenDir = {};
+    return all.filter(function (sq) {
+      var dr = sq.row - piece.row;
+      var dc = sq.col - piece.col;
+      var key = (dr > 0 ? 's' : 'n') + (dc > 0 ? 'e' : 'w');
+      if (seenDir[key]) return false;
+      seenDir[key] = true;
+      return true;
+    });
+  }
+
+  // 车冲刺候选：同行/同列的所有僵尸，点选方向后冲刺
+  function rookChargeTargets(piece, board) {
+    return B.listPieces(board).filter(function (p) {
+      return p.owner !== piece.owner && (p.row === piece.row || p.col === piece.col);
+    }).map(function (p) { return { row: p.row, col: p.col }; });
+  }
+
+  // 车冲刺路径：从车前方一格到棋盘边缘；被己方植物挡住；穿过僵尸
+  function rookChargePath(piece, board, dir) {
+    var path = [];
+    var row = piece.row + dir[0];
+    var col = piece.col + dir[1];
+    while (B.isInBounds(row, col)) {
+      var cell = B.getCell(board, row, col);
+      if (cell && cell.owner === piece.owner) break;
+      path.push({ row: row, col: col });
+      row += dir[0];
+      col += dir[1];
+    }
+    return { path: path, endpoint: path.length ? path[path.length - 1] : null };
+  }
+
+  function playerAttackCandidates(piece, board, level, chapter) {
     var kind = piece.kind;
+    var ch = pieceChapter(piece, chapter);
     if (kind === KIND.PAWN) {
       var fd = forwardDir(piece);
-      var dirs = D.PAWN_ATTACK_DIRS[level].map(function (d) { return [d[0] * fd, d[1]]; });
+      var dirs = D.pawnAttackDirs(ch, level).map(function (d) { return [d[0] * fd, d[1]]; });
       return adjacentEnemies(piece, board, dirs);
     }
     if (kind === KIND.KNIGHT) {
       return adjacentEnemies(piece, board, KNIGHT_DELTAS);
     }
-    if (kind === KIND.BISHOP || kind === KIND.ROOK || kind === KIND.QUEEN) {
-      var rayDirs = kind === KIND.BISHOP ? BISHOP_DIRS : kind === KIND.ROOK ? ROOK_DIRS : QUEEN_DIRS;
-      return raySquares(piece, board, rayDirs, D.TARGET_COUNTS[kind][level - 1]);
+    if (kind === KIND.BISHOP) {
+      if (ch === 2) {
+        var diag = raySquares(piece, board, BISHOP_DIRS, level >= 2 ? Infinity : 1);
+        if (level >= 2) diag = diag.concat(adjacentEnemies(piece, board, ROOK_DIRS));
+        return dedupeSquares(diag);
+      }
+      return raySquares(piece, board, BISHOP_DIRS, D.TARGET_COUNTS[kind][level - 1]);
     }
-    if (kind === KIND.KING) return [];
+    if (kind === KIND.ROOK) {
+      if (ch === 2) {
+        if (level >= 2) return rookChargeTargets(piece, board);
+        return raySquares(piece, board, ROOK_DIRS, 1);
+      }
+      return raySquares(piece, board, ROOK_DIRS, D.TARGET_COUNTS[kind][level - 1]);
+    }
+    if (kind === KIND.QUEEN) {
+      if (ch === 2) {
+        return dedupeSquares(raySquares(piece, board, QUEEN_DIRS, 1).concat(queenExecuteTargets(piece, board, level, ch)));
+      }
+      return raySquares(piece, board, QUEEN_DIRS, D.TARGET_COUNTS[kind][level - 1]);
+    }
+    if (kind === KIND.KING) {
+      return ch === 2 ? adjacentEnemies(piece, board, KING_DELTAS) : [];
+    }
     throw new Error('unhandled player kind: ' + kind);
   }
 
-  // 移动候选：仅满级解锁（兵4级 / 马象车4级 / 后2级 / 王不可移）
-  function playerMoveCandidates(piece, board, level) {
+  // 移动候选：仅满级解锁（兵4级 / 马象车4级 / 后3级 / 王4级；第一章王不可移）
+  function playerMoveCandidates(piece, board, level, chapter) {
     var kind = piece.kind;
+    var ch = pieceChapter(piece, chapter);
+    if (piece.armored) return [];
     if (kind === KIND.PAWN) {
       if (level < 4) return [];
       return [{ row: piece.row + forwardDir(piece), col: piece.col }];
     }
-    if (kind === KIND.KING) return [];
-    if (kind === KIND.QUEEN && level < 2) return [];
+    if (kind === KIND.KING) {
+      if (ch !== 2 || level < 4) return [];
+      return squaresFromDeltas(piece, KING_DELTAS);
+    }
+    var queenMoveLevel = ch === 2 ? 3 : 2;
+    if (kind === KIND.QUEEN && level < queenMoveLevel) return [];
     if ((kind === KIND.KNIGHT || kind === KIND.BISHOP || kind === KIND.ROOK) && level < 4) return [];
     if (kind === KIND.KNIGHT) return squaresFromDeltas(piece, KNIGHT_DELTAS);
     var dirs = kind === KIND.BISHOP ? BISHOP_DIRS : kind === KIND.ROOK ? ROOK_DIRS : kind === KIND.QUEEN ? QUEEN_DIRS : null;
@@ -124,10 +219,10 @@
     return row >= D.PLANT_ROW_MIN && row <= D.PLANT_ROW_MAX;
   }
 
-  function playerLegalMoves(piece, board, level) {
+  function playerLegalMoves(piece, board, level, chapter) {
     level = level || 1;
     if (!piece || piece.owner !== OWNER.PLANT) return [];
-    var candidates = playerMoveCandidates(piece, board, level);
+    var candidates = playerMoveCandidates(piece, board, level, chapter);
     var out = [];
     for (var i = 0; i < candidates.length; i += 1) {
       var sq = candidates[i];
@@ -139,10 +234,10 @@
     return out;
   }
 
-  function playerAttackTargets(piece, board, level) {
+  function playerAttackTargets(piece, board, level, chapter) {
     level = level || 1;
     if (!piece || piece.owner !== OWNER.PLANT) return [];
-    return playerAttackCandidates(piece, board, level);
+    return playerAttackCandidates(piece, board, level, chapter);
   }
 
   // 穿透点选：与点击格同射线同方向的目标，按距离升序取前 maxT 个
@@ -201,6 +296,7 @@
 
   function zombieAttackCandidates(piece, board) {
     var move = zombieMoveSpec(piece);
+    if (move === 'none') return [];
     if (move === 'pawn') return zombiePawnAttackSquares(piece);
     if (move === 'knight') return squaresFromDeltas(piece, KNIGHT_DELTAS);
     if (move === 'king_cn') return squaresFromDeltas(piece, KING_DELTAS);
@@ -211,6 +307,7 @@
   function zombieMoves(piece, board) {
     if (!piece || piece.owner !== OWNER.ZOMBIE) return [];
     var move = zombieMoveSpec(piece);
+    if (move === 'none') return [];
     var sliding = slidingDirsFor(move);
     if (sliding) return raySlideEmpty(piece, board, sliding);
     var out = [];
@@ -233,6 +330,7 @@
       if (!B.isInBounds(sq.row, sq.col)) continue;
       var cell = B.getCell(board, sq.row, sq.col);
       if (cell === null || cell.owner === piece.owner) continue;
+      if (cell.armored) continue;
       out.push({ row: sq.row, col: sq.col });
     }
     return out;
@@ -264,12 +362,20 @@
     QUEEN_DIRS: QUEEN_DIRS,
     CN_KING_DIRS: CN_KING_DIRS,
     forwardDir: forwardDir,
+    pieceChapter: pieceChapter,
     raySquares: raySquares,
     squaresFromDeltas: squaresFromDeltas,
     raySlideEmpty: raySlideEmpty,
+    playerAttackCandidates: playerAttackCandidates,
+    playerMoveCandidates: playerMoveCandidates,
     playerAttackTargets: playerAttackTargets,
     playerLegalMoves: playerLegalMoves,
     targetsAlongRay: targetsAlongRay,
+    frontTwoCells: frontTwoCells,
+    queenExecuteTargets: queenExecuteTargets,
+    bishopVolleyTargets: bishopVolleyTargets,
+    rookChargeTargets: rookChargeTargets,
+    rookChargePath: rookChargePath,
     zombieMoves: zombieMoves,
     zombieAttacks: zombieAttacks,
     findKing: findKing,

@@ -18,6 +18,10 @@
       if (target) target.classList.add('active');
       current = name;
       if (name === 'battle' && battle) battle.show();
+      // 标题 / 章节 / 占位页沿用第一章 BGM；战斗内由 battle 按章节切换
+      if (name === 'title' || name === 'chapters' || name === 'placeholder') {
+        if (audio && audio.startBgm) audio.startBgm(1);
+      }
       if (name === 'title' && menus) menus.refreshTitle();
       if (name === 'chapters' && menus) menus.refreshChapters();
     }
