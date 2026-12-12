@@ -414,9 +414,12 @@
       updateCursorGhost();
     }
 
-    // 玩家回合：所有「可被任一植物打到」的僵尸（渲染脚下橙圈 / 双击自动攻击用）
+    // 可被任一植物打到的僵尸（渲染脚下橙圈 / 双击自动攻击用；先手阶段也提示）
     function computeAttackableZombies() {
-      if (!state || state.phase !== PHASE.PLAYER_TURN || state.playerActed) return [];
+      if (!state) return [];
+      var strikeReady = state.phase === PHASE.PLACEMENT && state.preChoice === null;
+      var playerReady = state.phase === PHASE.PLAYER_TURN && !state.playerActed;
+      if (!strikeReady && !playerReady) return [];
       if (ui.mode === 'PROMOTION_PICK') return [];
       var seen = {};
       var out = [];
@@ -603,7 +606,7 @@
         orb.textContent = '☀';
         beanSlot.appendChild(orb);
         beanSlot.appendChild(UI.el('div', 'bean-hint',
-          '能量豆：拖到兵种卡 = 升级能量 · 拖到棋盘 = 调整站位。不用豆、直接点植物开打 = 先下手为强'));
+          '能量豆：拖到兵种卡 = 升级能量 · 拖到棋盘 = 调整站位。不用豆、点植物或双击可攻击的僵尸开打 = 先下手为强'));
       } else if (showGo) {
         var go = UI.el('button', 'btn primary bean-go', '开战 · 第 ' + state.level + ' 天');
         go.type = 'button';
@@ -1056,7 +1059,10 @@
 
     // 双击僵尸：自动用攻击力最高且能命中的植物开火（象/车/后保留穿透多选）
     function tryAutoAttackZombie(sq) {
-      if (!state || state.phase !== PHASE.PLAYER_TURN || state.playerActed) return false;
+      if (!state) return false;
+      var strikeReady = state.phase === PHASE.PLACEMENT && state.preChoice === null;
+      var playerReady = state.phase === PHASE.PLAYER_TURN && !state.playerActed;
+      if (!strikeReady && !playerReady) return false;
       if (ui.mode !== 'IDLE' || ui.selected) return false;
       var best = null;
       B.listPieces(state.board).forEach(function (p) {
@@ -1074,6 +1080,18 @@
         sfx('error');
         setMessage('没有植物能攻击到这只僵尸。', 'warn');
         return true;
+      }
+      if (strikeReady) {
+        try {
+          PROG.applyPreChoice(state, PRE.FIRST_STRIKE);
+          PROG.startWave(state);
+        } catch (err) {
+          sfx('error');
+          setMessage(UI.reasonText(err), 'error');
+          return true;
+        }
+        sfx('turn');
+        autoSaveIfPossible();
       }
       fireAttack(best.piece, best.picked);
       return true;
@@ -1158,7 +1176,11 @@
       if (!cell && state.preChoice === null) {
         setMessage('拖能量豆到兵种卡 = 升级能量、到棋盘 = 调整站位；或直接点击己方植物先手开波。', 'info');
       } else if (cell && cell.owner === D.OWNER.ZOMBIE && state.preChoice === null) {
-        setMessage('僵尸占据此格。先用能量豆做开局选择，或直接点击己方植物先手开波。', 'info');
+        if (inList(ui.attackableZombies, sq)) {
+          setMessage('双击这只僵尸 = 自动用攻击力最高的植物先手开火。', 'info');
+        } else {
+          setMessage('僵尸占据此格。先用能量豆做开局选择，或直接点击己方植物先手开波。', 'info');
+        }
       }
     }
 
@@ -1908,7 +1930,7 @@
         title: '攻击僵尸',
         lines: [
           '你的回合：点带金环的植物，再点红格里的僵尸开火；也可以直接把植物拖到红格（攻击）或蓝点（移动）上松开。象/车/后可一次选多个目标。',
-          '能被打到的僵尸脚下有橙色圈印；双击僵尸 = 自动用攻击力最高的植物攻击它。',
+          '能被打到的僵尸脚下有橙色圈印；双击僵尸 = 自动用攻击力最高的植物攻击它（先手开波前同样可用）。',
           '每回合只有 1 株植物能行动；不想动就点「跳过行动」。'
         ]
       },
@@ -1927,7 +1949,7 @@
         lines: [
           '点兵种卡出现「＋能量」确认，再点一次买 1 能量（可连续点）；能量集满自动升级，攻/血提升。',
           '开局能量豆：拖到兵种卡 = 该兵种 +1 能量；拖到棋盘 = 调整站位（拖动植物换位）。',
-          '不用能量豆、直接点植物或把植物拖到僵尸上松开 = 先下手为强，本波由你先行动。'
+          '不用能量豆、直接点植物（或双击可攻击的僵尸、把植物拖到僵尸上松开）= 先下手为强，本波由你先行动。'
         ]
       },
       {
