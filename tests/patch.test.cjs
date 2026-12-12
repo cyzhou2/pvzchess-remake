@@ -66,6 +66,8 @@ test('马/象数值、马价 250、马 L2 移动、L4 兵二线两格', () => {
     { attack: 60, hp: 60 },
     { attack: 70, hp: 70 }
   ]);
+  assert.deepStrictEqual(D.targetCounts(1, K.KNIGHT), [1, 1, 1, 1]);
+  assert.deepStrictEqual(D.targetCounts(2, K.KNIGHT), [1, 1, 1, 1]);
   assert.deepStrictEqual(D.plantLevelStats(1, K.BISHOP, 1), { attack: 40, hp: 40 });
   assert.deepStrictEqual(D.plantLevelStats(2, K.BISHOP, 1), { attack: 40, hp: 40 });
 
@@ -166,7 +168,7 @@ test('铲掉连击中的马立即结束额外回合', () => {
   assert.strictEqual(s.phase, D.PHASE.ZOMBIE_TURN);
 });
 
-test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长 1000', () => {
+test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长同样 50', () => {
   const s = stateOf(2);
   beginTurn(s);
   s.ownedItems.GREEDY_EYE = 1;
@@ -177,8 +179,8 @@ test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长 1000'
   const goldBefore = s.gold;
   const res = PROG.playerAttackAction(s, { row: 4, col: 4 }, [{ row: 2, col: 3 }]);
   assert.strictEqual(res.greedyRewards.length, 1);
-  assert.strictEqual(res.greedyRewards[0].gold, 75);
-  assert.strictEqual(s.gold, goldBefore + 75);
+  assert.strictEqual(res.greedyRewards[0].gold, 50);
+  assert.strictEqual(s.gold, goldBefore + 50);
 
   const cartState = stateOf(2);
   cartState.ownedItems.GREEDY_EYE = 1;
@@ -195,8 +197,8 @@ test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长 1000'
   put(shovelState, K.ZOMBIE_CREW, 8, 2);
   const shovelBefore = shovelState.gold;
   const killed = SH.goldKillZombie(shovelState, 8, 2);
-  assert.strictEqual(killed.greedyReward.gold, 75);
-  assert.strictEqual(shovelState.gold, shovelBefore + 75);
+  assert.strictEqual(killed.greedyReward.gold, 50);
+  assert.strictEqual(shovelState.gold, shovelBefore + 50);
 
   const trapState = stateOf(2);
   trapState.ownedItems.GREEDY_EYE = 1;
@@ -204,15 +206,15 @@ test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长 1000'
   put(trapState, K.ZOMBIE_CREW, 6, 1);
   const trapBefore = trapState.gold;
   const trapEvt = BOSS.handleSpawnTrap(trapState);
-  assert.strictEqual(trapEvt.greedyReward.gold, 75);
-  assert.strictEqual(trapState.gold, trapBefore + 75);
+  assert.strictEqual(trapEvt.greedyReward.gold, 50);
+  assert.strictEqual(trapState.gold, trapBefore + 50);
 
   const bossState = stateOf(2);
   bossState.ownedItems.GREEDY_EYE = 1;
   const bossGold = bossState.gold;
   const reward = C.grantGreedyReward(bossState, K.ZOMBIE_CAPTAIN, { row: 8, col: 4 });
-  assert.strictEqual(reward.gold, D.GREEDY_BOSS_GOLD);
-  assert.strictEqual(bossState.gold, bossGold + 1000);
+  assert.strictEqual(reward.gold, D.GREEDY_KILL_GOLD);
+  assert.strictEqual(bossState.gold, bossGold + 50);
 
   assert.strictEqual(D.itemSpec(1, 'GREEDY_EYE').cost, 1500);
   assert.strictEqual(D.itemSpec(2, 'GREEDY_EYE').cost, 1500);
@@ -229,12 +231,14 @@ test('时空爆弹：行动后暂停一回合、过关吞掉、布阵可用', ()
   const buy = SH.buyItem(s, 'TIME_BOMB');
   assert.strictEqual(buy.price, 350);
   assert.strictEqual(s.chapterState.timeBombArmed, true);
+  assert.strictEqual(s.chapterState.timeBombUsed, true);
   const first = PROG.playerSkipAction(s);
   assert.strictEqual(first.timePaused, true);
   assert.strictEqual(first.ended, false);
   assert.strictEqual(s.phase, D.PHASE.PLAYER_TURN);
   assert.strictEqual(s.playerActed, false);
   assert.strictEqual(s.chapterState.timeBombArmed, false);
+  throwsReason(() => SH.buyItem(s, 'TIME_BOMB'), 'time_bomb_already_used');
   const second = PROG.playerSkipAction(s);
   assert.strictEqual(second.timePaused, false);
   assert.strictEqual(s.phase, D.PHASE.ZOMBIE_TURN);
@@ -252,6 +256,16 @@ test('时空爆弹：行动后暂停一回合、过关吞掉、布阵可用', ()
   SH.buyItem(placeState, 'TIME_BOMB');
   assert.strictEqual(placeState.chapterState.timeBombArmed, true);
   throwsReason(() => SH.buyItem(placeState, 'TIME_BOMB'), 'time_bomb_already_armed');
+
+  const nextLevel = stateOf(2);
+  nextLevel.chapterState.timeBombUsed = true;
+  nextLevel.phase = D.PHASE.WON;
+  PROG.advanceToNextLevel(nextLevel);
+  assert.strictEqual(nextLevel.level, 2);
+  assert.strictEqual(nextLevel.chapterState.timeBombUsed, false);
+  nextLevel.chapterState.timeBombUsed = true;
+  PROG.jumpToLevel(nextLevel, 3);
+  assert.strictEqual(nextLevel.chapterState.timeBombUsed, false);
 });
 
 test('后·弹幕：Lv2 解锁、穿队友、400 金币、八方向命中并消耗行动', () => {
@@ -299,14 +313,16 @@ test('存档保存时空爆弹/践踏连击/贪婪之瞳', () => {
   const s = stateOf(2);
   s.ownedItems.GREEDY_EYE = 1;
   s.chapterState.timeBombArmed = true;
+  s.chapterState.timeBombUsed = true;
   const knight = put(s, K.KNIGHT, 2, 3);
   s.chapterState.knightChain = { row: 2, col: 3, attackOverride: D.KNIGHT_TRAMPLE_ATTACK };
   const data = STORE.toSaveData(s);
-  assert.strictEqual(data.version, 5);
+  assert.strictEqual(data.version, 6);
   const s2 = stateOf(2);
   STORE.applySaveData(s2, data);
   assert.strictEqual(s2.ownedItems.GREEDY_EYE, 1);
   assert.strictEqual(s2.chapterState.timeBombArmed, true);
+  assert.strictEqual(s2.chapterState.timeBombUsed, true);
   assert.deepStrictEqual(s2.chapterState.knightChain, {
     row: 2,
     col: 3,

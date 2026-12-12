@@ -345,7 +345,10 @@
     state.firstStrikeActive = false;
     state.playerActed = false;
     state.result = null;
-    if (state.chapterState) state.chapterState.timeBombArmed = false;
+    if (state.chapterState) {
+      state.chapterState.timeBombArmed = false;
+      state.chapterState.timeBombUsed = false;
+    }
     clearKnightChain(state);
     return { income: income, finished: false };
   }
@@ -384,7 +387,10 @@
     state.firstStrikeActive = false;
     state.playerActed = false;
     state.result = null;
-    if (state.chapterState) state.chapterState.timeBombArmed = false;
+    if (state.chapterState) {
+      state.chapterState.timeBombArmed = false;
+      state.chapterState.timeBombUsed = false;
+    }
     clearKnightChain(state);
   }
 

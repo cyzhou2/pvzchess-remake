@@ -176,7 +176,7 @@
 
   var TARGET_COUNTS = {};
   TARGET_COUNTS[KIND.PAWN] = [1, 2, 3, 3];
-  TARGET_COUNTS[KIND.KNIGHT] = [1, 2, 4, 4];
+  TARGET_COUNTS[KIND.KNIGHT] = [1, 1, 1, 1];
   TARGET_COUNTS[KIND.BISHOP] = [1, 2, 3, 3];
   TARGET_COUNTS[KIND.ROOK] = [1, 2, 3, 3];
   TARGET_COUNTS[KIND.QUEEN] = [1, 1];
@@ -185,7 +185,7 @@
   // 第二章目标数（象为穿透/齐射特殊处理，车为冲刺单目标）
   var CH2_TARGET_COUNTS = {};
   CH2_TARGET_COUNTS[KIND.PAWN] = [1, 2, 3, 3];
-  CH2_TARGET_COUNTS[KIND.KNIGHT] = [1, 2, 4, 8];
+  CH2_TARGET_COUNTS[KIND.KNIGHT] = [1, 1, 1, 1];
   CH2_TARGET_COUNTS[KIND.BISHOP] = [1, 99, 99, 99];
   CH2_TARGET_COUNTS[KIND.ROOK] = [1, 1, 1, 1];
   CH2_TARGET_COUNTS[KIND.QUEEN] = [1, 2, 2];
@@ -318,8 +318,8 @@
     CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸（直接过关）' },
     SHOVEL: { id: 'SHOVEL', name: '铲子', cost: 0, desc: '免费：点击或拖到植物上铲除，返还半价金币' },
     VAMPIRE_BOOK: { id: 'VAMPIRE_BOOK', name: '吸血书', cost: 1000, desc: '每级 +10% 金币转化率，满 5 级（仅无尽）' },
-    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车击杀按同类植物半价掉金币；尸王/船长 1000' },
-    TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '使用后本回合结束僵尸时间暂停，可连续行动；清空当日则吞掉' },
+    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车每击杀 1 个僵尸掉 50 金币' },
+    TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '购买即启动：本次行动结束后僵尸时间暂停一回合；每关限一次，清空当日则吞掉' },
     QUEEN_BARRAGE: { id: 'QUEEN_BARRAGE', name: '后·弹幕', cost: 400, desc: '后 Lv2+：向八个方向发射无限穿透、无视友军阻挡的弹幕' }
   };
 
@@ -335,8 +335,8 @@
     STEEL_ARM: { id: 'STEEL_ARM', name: '钢铁之臂', cost: 300, desc: '装备植物免疫伤害；场上最多 2 个' },
     CART: { id: 'CART', name: '小推车', cost: 200, desc: '清除一列僵尸；第 20 天禁用' },
     CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸；开局赠送一次' },
-    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车击杀按同类植物半价掉金币；尸王/船长 1000' },
-    TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '使用后本回合结束僵尸时间暂停，可连续行动；清空当日则吞掉' },
+    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车每击杀 1 个僵尸掉 50 金币' },
+    TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '购买即启动：本次行动结束后僵尸时间暂停一回合；每关限一次，清空当日则吞掉' },
     QUEEN_BARRAGE: { id: 'QUEEN_BARRAGE', name: '后·弹幕', cost: 400, desc: '后 Lv2+：向八个方向发射无限穿透、无视友军阻挡的弹幕' }
   };
 
@@ -368,7 +368,7 @@
     TRAP_BOSS_DAMAGE: 150
   }));
 
-  var GREEDY_BOSS_GOLD = 1000; // 尸王 / 船长
+  var GREEDY_KILL_GOLD = 50; // 非推车击杀固定掉落
   var KNIGHT_TRAMPLE_ATTACK = 9990; // 临时攻击力 999（内部 ×10）
   var QUEEN_BARRAGE_MIN_LEVEL = 2;
 
@@ -445,19 +445,9 @@
     };
   }
 
-  // 贪婪之瞳：按僵尸走法映射到同类植物，掉落铲除价（购入价一半）；王/船长固定 1000
+  // 贪婪之瞳：非推车击杀固定掉落 50 金币（含尸王 / 船长）
   function greedyGoldForZombie(chapter, zombieKind) {
-    if (zombieKind === KIND.ZOMBIE_KING || zombieKind === KIND.ZOMBIE_CAPTAIN) return GREEDY_BOSS_GOLD;
-    var spec = ZOMBIES[zombieKind];
-    if (!spec) return 0;
-    var plantKind = null;
-    if (spec.move === 'pawn') plantKind = KIND.PAWN;
-    else if (spec.move === 'knight') plantKind = KIND.KNIGHT;
-    else if (spec.move === 'bishop') plantKind = KIND.BISHOP;
-    else if (spec.move === 'rook') plantKind = KIND.ROOK;
-    else if (spec.move === 'queen') plantKind = KIND.QUEEN;
-    if (!plantKind) return 0;
-    return Math.floor(plantSpec(chapter, plantKind).cost * economyForChapter(chapter).SELL_REFUND_RATIO);
+    return ZOMBIES[zombieKind] ? GREEDY_KILL_GOLD : 0;
   }
 
   var GAME_NAME = '植物大战僵尸国际象棋版';
@@ -493,7 +483,7 @@
     CH2_ITEMS: CH2_ITEMS,
     ECONOMY: ECONOMY,
     CH2_ECONOMY: CH2_ECONOMY,
-    GREEDY_BOSS_GOLD: GREEDY_BOSS_GOLD,
+    GREEDY_KILL_GOLD: GREEDY_KILL_GOLD,
     KNIGHT_TRAMPLE_ATTACK: KNIGHT_TRAMPLE_ATTACK,
     QUEEN_BARRAGE_MIN_LEVEL: QUEEN_BARRAGE_MIN_LEVEL,
     CHAPTERS: CHAPTERS,

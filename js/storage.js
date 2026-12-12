@@ -8,7 +8,7 @@
   var ST = IS_NODE ? require('./state.js') : global.PVZ.state;
 
   var PREFIX = 'pvzchess-remake:';
-  var SAVE_VERSION = 5;
+  var SAVE_VERSION = 6;
   var SLOTS_PER_CHAPTER = 3;
 
   function chapterSlotKey(chapter, slot) { return PREFIX + 'ch' + chapter + ':slot:' + slot; }
@@ -188,6 +188,7 @@
     }
     cs.queenDivePending = !!srcCs.queenDivePending;
     cs.timeBombArmed = !!srcCs.timeBombArmed;
+    cs.timeBombUsed = !!srcCs.timeBombUsed;
     if (srcCs.knightChain &&
         typeof srcCs.knightChain.row === 'number' &&
         typeof srcCs.knightChain.col === 'number') {

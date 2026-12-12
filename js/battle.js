@@ -161,6 +161,7 @@
         dragItem: null,
         cartX8Armed: false,
         gainerArmed: null,
+        itemArmed: null,
         energyConfirmKind: null,
         attackableZombies: [],
         cartCol: 0,
@@ -812,21 +813,26 @@
       }
       function addGreedyEyeTile(items) {
         var owned = !!state.ownedItems.GREEDY_EYE;
+        var confirming = ui.itemArmed === 'GREEDY_EYE';
         var spec = items.GREEDY_EYE;
-        addTile('◎', '贪婪之瞳', owned ? '已激活' : spec.cost, {
+        addTile('◎', '贪婪之瞳', owned ? '已激活' : (confirming ? '再点确认' : spec.cost), {
           cls: owned ? 'passive' : '',
-          armed: owned,
+          armed: owned || confirming,
           disabled: owned || state.gold < spec.cost,
-          onClick: function () { buyItemClick('GREEDY_EYE'); }
+          onClick: function () { onSimpleItemTap('GREEDY_EYE'); }
         });
       }
       function addTimeBombTile(items) {
-        var armed = !!(state.chapterState && state.chapterState.timeBombArmed);
+        var cs = state.chapterState || {};
+        var armed = !!cs.timeBombArmed;
+        var used = !!cs.timeBombUsed;
+        var confirming = ui.itemArmed === 'TIME_BOMB';
         var spec = items.TIME_BOMB;
-        addTile('◷', '时空爆弹', armed ? '已启动' : spec.cost, {
-          armed: armed,
-          disabled: armed || state.gold < spec.cost,
-          onClick: function () { buyItemClick('TIME_BOMB'); }
+        var priceText = armed ? '已启动' : (used ? '本关已用' : (confirming ? '再点确认' : spec.cost));
+        addTile('◷', '时空爆弹', priceText, {
+          armed: armed || confirming,
+          disabled: armed || used || state.gold < spec.cost,
+          onClick: function () { onSimpleItemTap('TIME_BOMB'); }
         });
       }
       function addQueenBarrageTile(items) {
@@ -1103,6 +1109,7 @@
       }
       if (ui.gainerArmed !== itemId) {
         ui.gainerArmed = itemId;
+        ui.itemArmed = null;
         sfx('click');
         setMessage('【' + D.itemSpec(chapter, itemId).name + '】再点一次确认购买（3 秒内有效）。', 'warn');
         refreshAll();
@@ -1114,6 +1121,29 @@
         return;
       }
       ui.gainerArmed = null;
+      buyItemClick(itemId);
+    }
+
+    function onSimpleItemTap(itemId) {
+      if (!shopOpen()) return;
+      var chapter = chapterOf();
+      var spec = D.itemSpec(chapter, itemId);
+      if (!spec) return;
+      if (ui.itemArmed !== itemId) {
+        ui.itemArmed = itemId;
+        ui.gainerArmed = null;
+        ui.cartX8Armed = false;
+        sfx('click');
+        setMessage('【' + spec.name + '】再点一次确认购买（3 秒内有效）。', 'warn');
+        refreshAll();
+        setTimeout(function () {
+          if (!ui || ui.itemArmed !== itemId) return;
+          ui.itemArmed = null;
+          refreshAll();
+        }, 3000);
+        return;
+      }
+      ui.itemArmed = null;
       buyItemClick(itemId);
     }
 
@@ -1169,7 +1199,7 @@
         var at = renderer.center(reward.row, reward.col);
         var startX = canvasRect.left + at.x;
         var startY = canvasRect.top + at.y;
-        var size = Math.max(20, Math.min(54, 18 + Math.round(Math.log2(reward.gold + 1) * 4)));
+        var size = Math.max(12, Math.min(28, 10 + Math.round(Math.log2(reward.gold + 1) * 2.8)));
         var el = document.createElement('div');
         el.className = 'greedy-coin';
         el.textContent = '¤';
@@ -1183,8 +1213,8 @@
           requestAnimationFrame(function () {
             el.style.left = targetX + 'px';
             el.style.top = targetY + 'px';
-            el.style.width = '14px';
-            el.style.height = '14px';
+            el.style.width = '9px';
+            el.style.height = '9px';
             el.style.opacity = '0.4';
           });
           setTimeout(function () {
@@ -1245,6 +1275,7 @@
       }
       ui.gainerArmed = null;
       ui.cartX8Armed = false;
+      ui.itemArmed = null;
       ui.mode = 'STEEL_ARM';
       ui.pendingKind = null;
       ui.placeHints = [];
@@ -2437,6 +2468,7 @@
       if (!shopOpen()) return;
       ui.gainerArmed = null;
       ui.cartX8Armed = false;
+      ui.itemArmed = null;
       ui.mode = 'SHOVEL';
       ui.pendingKind = null;
       ui.placeHints = [];
@@ -2579,6 +2611,7 @@
       ui.energyConfirmKind = null;
       ui.cartX8Armed = false;
       ui.gainerArmed = null;
+      ui.itemArmed = null;
       clearSelection();
       lastPointer.x = e.clientX;
       lastPointer.y = e.clientY;
@@ -2598,6 +2631,7 @@
       ui.dragKind = null;
       ui.cartX8Armed = false;
       ui.gainerArmed = null;
+      ui.itemArmed = null;
       lastPointer.x = e.clientX;
       lastPointer.y = e.clientY;
       sfx('click');
@@ -2765,6 +2799,7 @@
     function onCartX8Tap() {
       if (!shopOpen()) return;
       ui.gainerArmed = null;
+      ui.itemArmed = null;
       if (ui.cartX8Armed) { buyItemClick('CART_X8'); return; }
       ui.cartX8Armed = true;
       sfx('click');
@@ -2786,6 +2821,7 @@
       var chapter = chapterOf();
       var spec = D.itemSpec(chapter, itemId);
       if (!spec) return;
+      ui.itemArmed = null;
       if (itemId === 'SUPER_POTION') {
         ui.cartX8Armed = false;
         ui.gainerArmed = null;
@@ -2854,10 +2890,9 @@
         sfx('summon');
       }
       if (res.itemId === 'GREEDY_EYE') {
-        msg = '贪婪之瞳已激活（-' + res.price + ' 金币）：非推车击杀按同类植物购买价的一半掉金币，尸王/船长掉落 ' +
-          D.GREEDY_BOSS_GOLD + '。';
+        msg = '贪婪之瞳已激活（-' + res.price + ' 金币）：非推车每击杀 1 个僵尸掉 ' + D.GREEDY_KILL_GOLD + ' 金币。';
       } else if (res.itemId === 'TIME_BOMB') {
-        msg = '时空爆弹已启动（-' + res.price + ' 金币）：本次行动结束后，僵尸时间暂停，你可以连续行动两回合。';
+        msg = '时空爆弹已启动（-' + res.price + ' 金币）：本次行动结束后，僵尸时间暂停，你可以连续行动两回合；本关仅限一次。';
       }
       setMessage(msg, 'success');
       var greedy = collectGreedyRewards([], res.bossTransform);
@@ -2887,6 +2922,7 @@
       ui.dragItem = null;
       ui.cartX8Armed = false;
       ui.gainerArmed = null;
+      ui.itemArmed = null;
       ui.energyConfirmKind = null;
     }
 
@@ -2940,7 +2976,7 @@
           '点兵种卡选兵种，再点棋盘绿格种下；也可以直接把兵种卡拖到棋盘格子上。',
           '兵只能种在第 2 行；马/象/车/后限白方 1-4 行；每种植物有场上数量上限。',
           '道具可点击或拖拽：药水拖到兵种卡秒满级；推车拖到棋盘清一列；推车×8 点击需再点一次确认、拖到棋盘直接清屏；铲子拖到植物上半价返还。',
-          '贪婪之瞳：非推车击杀掉金币，尸王/船长掉 1000；时空爆弹：本回合结束后僵尸暂停一回合；后·弹幕：后 Lv2+ 时双击道具或拖到后身上，消耗 400 金币与本次行动。'
+          '贪婪之瞳 / 时空爆弹也需再点一次确认购买；贪婪之瞳：非推车每击杀 1 个僵尸掉 50 金币；时空爆弹：本回合结束后僵尸暂停一回合，每关限一次；后·弹幕：后 Lv2+ 时双击道具或拖到后身上，消耗 400 金币与本次行动。'
         ]
       },
       {

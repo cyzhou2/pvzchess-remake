@@ -700,8 +700,8 @@ html, body {
   color: #7a5100;
   font-weight: 900;
   background: radial-gradient(circle at 32% 26%, #fff6b8, #ffd94d 55%, #d99a1f 100%);
-  border: 2px solid #9c6d14;
-  box-shadow: 0 0 12px rgba(255, 215, 70, 0.75), inset 0 0 0 2px rgba(255, 250, 210, 0.5);
+  border: 1px solid #9c6d14;
+  box-shadow: 0 0 6px rgba(255, 215, 70, 0.7), inset 0 0 0 1px rgba(255, 250, 210, 0.5);
   pointer-events: none;
   transition: left 0.64s cubic-bezier(0.4, 0.1, 0.7, 1), top 0.64s cubic-bezier(0.4, 0.1, 0.7, 1),
     width 0.64s ease, height 0.64s ease, font-size 0.64s ease, opacity 0.64s ease;

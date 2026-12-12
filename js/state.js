@@ -38,6 +38,7 @@
         boss: null,
         queenDivePending: false,
         timeBombArmed: false,
+        timeBombUsed: false,
         knightChain: null
       };
     }
@@ -47,6 +48,7 @@
       boss: null,
       queenDivePending: false,
       timeBombArmed: false,
+      timeBombUsed: false,
       knightChain: null
     };
   }

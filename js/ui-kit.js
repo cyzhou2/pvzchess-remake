@@ -129,6 +129,7 @@
     cart_disabled_boss: function () { return '第 20 天船长甲板禁止使用小推车'; },
     greedy_eye_already_owned: function () { return '贪婪之瞳已经激活，本局永久生效'; },
     time_bomb_already_armed: function () { return '时空爆弹已启动，等本回合结束后触发'; },
+    time_bomb_already_used: function () { return '本关已经使用过时空爆弹（每关限一次）'; },
     queen_barrage_unavailable: function () { return '需要场上有一株 Lv2+ 的后才能发动弹幕'; },
     knight_chain_locked: function () { return '践踏连击期间只能由这匹马继续攻击，或结束连击'; }
   };

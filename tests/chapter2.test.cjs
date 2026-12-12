@@ -79,7 +79,7 @@ test('第二章配置：4300 金币、20 天、植物数值与目标数', () => 
     [10, 20, 30, 30]
   );
   assert.deepStrictEqual(D.targetCounts(2, K.PAWN), [1, 2, 3, 3]);
-  assert.deepStrictEqual(D.targetCounts(2, K.KNIGHT), [1, 2, 4, 8]);
+  assert.deepStrictEqual(D.targetCounts(2, K.KNIGHT), [1, 1, 1, 1]);
   assert.deepStrictEqual(D.pawnAttackDirs(2, 1), [[1, -1], [1, 0], [1, 1]]);
   assert.strictEqual(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE, 150);
   assert.strictEqual(D.CH2_ECONOMY.STEEL_ARM_REFUND, 300);

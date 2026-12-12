@@ -192,6 +192,9 @@
       if (state.chapterState && state.chapterState.timeBombArmed) {
         throw E.gameError(REASON.TIME_BOMB_ALREADY_ARMED);
       }
+      if (state.chapterState && state.chapterState.timeBombUsed) {
+        throw E.gameError(REASON.TIME_BOMB_ALREADY_USED);
+      }
       if (state.phase !== PHASE.PLACEMENT && state.phase !== PHASE.PLAYER_TURN) {
         throw E.gameError(REASON.INVALID_ACTION);
       }
@@ -278,7 +281,9 @@
         break;
       case 'TIME_BOMB':
         state.chapterState.timeBombArmed = true;
+        state.chapterState.timeBombUsed = true;
         result.timeBombArmed = true;
+        result.timeBombUsed = true;
         break;
       case 'CART':
         result.clearedZombies = clearColumn(state, arg.col);
@@ -312,7 +317,9 @@
         break;
       case 'TIME_BOMB':
         state.chapterState.timeBombArmed = true;
+        state.chapterState.timeBombUsed = true;
         result.timeBombArmed = true;
+        result.timeBombUsed = true;
         break;
       case 'SHOVEL_WOOD':
       case 'SHOVEL_IRON':
