@@ -32,7 +32,8 @@
     return PRESTIGE_ORDER.indexOf(kind);
   }
 
-  // 上线概率（0-100）= 基础智商 + 所有存活更高威望僵尸的威望智商之和，封顶 100
+  // 上线概率（0-100）= 基础智商 + 所有存活更高威望僵尸的威望智商之和，封顶 95
+  // 留出 5% 离线随机移动，避免第二章高智商枪手原地不动导致僵局
   function onlineProbability(zombie, board) {
     var cfg = D.ZOMBIES[zombie.kind];
     var p = cfg.iqBase;
@@ -42,7 +43,7 @@
       if (other.id === zombie.id) return;
       if (prestigeIndex(other.kind) > selfIdx) p += D.ZOMBIES[other.kind].iqPrestige;
     });
-    return Math.min(100, p);
+    return Math.min(95, p);
   }
 
   function isOnline(zombie, board, rand) {

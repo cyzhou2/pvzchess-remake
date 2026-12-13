@@ -145,6 +145,39 @@ test('马 L2 践踏、L3 连击锁操作、L4 践踏后 999 攻击', () => {
   assert.strictEqual(PROG.getKnightChain(s4).attackOverride, D.KNIGHT_TRAMPLE_ATTACK);
 });
 
+test('第二章二级僵尸盾：普通攻击只破盾，践踏状态 999 直接踩死', () => {
+  const s = stateOf(2);
+  beginTurn(s);
+  s.species.level[K.KNIGHT] = 4;
+  put(s, K.KNIGHT, 4, 4);
+  const crew2 = put(s, K.ZOMBIE_CREW2, 2, 3);
+  put(s, K.ZOMBIE_CREW, 8, 8);
+  const r = PROG.playerAttackAction(s, { row: 4, col: 4 }, [{ row: 2, col: 3 }]);
+  assert.strictEqual(r.killed.length, 0);
+  assert.strictEqual(r.trample, null);
+  assert.strictEqual(crew2.kind, K.ZOMBIE_CREW);
+  assert.deepStrictEqual({ row: crew2.row, col: crew2.col }, { row: 1, col: 2 });
+  assert.strictEqual(s.phase, D.PHASE.ZOMBIE_TURN);
+
+  const s2 = stateOf(2);
+  beginTurn(s2);
+  s2.species.level[K.KNIGHT] = 4;
+  put(s2, K.KNIGHT, 4, 4);
+  put(s2, K.ZOMBIE_CREW, 2, 3);
+  put(s2, K.ZOMBIE_CREW2, 3, 1);
+  put(s2, K.ZOMBIE_GUARD2, 4, 3);
+  put(s2, K.ZOMBIE_CREW, 8, 8);
+  const r1 = PROG.playerAttackAction(s2, { row: 4, col: 4 }, [{ row: 2, col: 3 }]);
+  assert.strictEqual(r1.extraTurn, true);
+  assert.strictEqual(PROG.getKnightChain(s2).attackOverride, D.KNIGHT_TRAMPLE_ATTACK);
+  const r2 = PROG.playerAttackAction(s2, { row: 2, col: 3 }, [{ row: 3, col: 1 }]);
+  assert.strictEqual(r2.killed[0].kind, K.ZOMBIE_CREW2);
+  assert.strictEqual(r2.trample.to.row, 3);
+  const r3 = PROG.playerAttackAction(s2, { row: 3, col: 1 }, [{ row: 4, col: 3 }]);
+  assert.strictEqual(r3.killed[0].kind, K.ZOMBIE_GUARD2);
+  assert.strictEqual(r3.extraTurn, true);
+});
+
 test('铲掉连击中的马立即结束额外回合', () => {
   const s = stateOf(2);
   beginTurn(s);
@@ -310,7 +343,7 @@ test('后·弹幕：Lv2 解锁、穿队友、400 金币、八方向命中并消�
 });
 
 test('车冲撞：己方植物阻挡目标枚举，钢铁之臂不阻止冲撞', () => {
-  assert.strictEqual(D.itemSpec(2, 'STEEL_ARM').cost, 500);
+  assert.strictEqual(D.itemSpec(2, 'STEEL_ARM').cost, 250);
   assert.strictEqual(D.itemSpec(2, 'SUPER_POTION').cost, 700);
 
   const s = stateOf(2);

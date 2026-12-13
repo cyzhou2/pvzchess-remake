@@ -211,6 +211,7 @@
       queen: { row: queen.row, col: queen.col },
       price: price,
       killed: res.killed,
+      knocked: res.knocked || [],
       events: res.events,
       lost: [],
       bossTransform: bossTransform,
@@ -337,6 +338,7 @@
     }
     state.level += 1;
     state.wave = state.level;
+    expireSteelArm(state);
     refillPlantHp(state);
     if (chapterOf(state) === 2) BOSS.initForLevel(state);
     S.placeZombiesForLevel(state);
@@ -355,6 +357,13 @@
   }
 
   var S = IS_NODE ? require('./state.js') : global.PVZ.state;
+
+  // 钢铁之臂只在本关生效，过关 / 跳关时全部失效
+  function expireSteelArm(state) {
+    B.listPieces(state.board).forEach(function (p) {
+      if (p.owner === OWNER.PLANT && p.armored) p.armored = false;
+    });
+  }
 
   // 血量回满（按当前兵种等级；王维持 hp 0）
   function refillPlantHp(state) {
@@ -380,6 +389,7 @@
     });
     state.level = targetLevel;
     state.wave = targetLevel;
+    expireSteelArm(state);
     refillPlantHp(state);
     if (chapterOf(state) === 2) BOSS.initForLevel(state);
     S.placeZombiesForLevel(state);

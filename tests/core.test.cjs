@@ -252,15 +252,17 @@ test('尸王强杀只清植物', () => {
 });
 
 // —— AI ——
-test('上线概率 = 基础 + 高威望存活之和（封顶100）', () => {
+test('上线概率 = 基础 + 高威望存活之和（封顶95）', () => {
   const s = emptyState();
   const knight = put(s, K.ZOMBIE_KNIGHT, 8, 1);
   put(s, K.ZOMBIE_QUEEN, 8, 8);
-  // 马：30 + 70 = 100
-  assert.strictEqual(AI.onlineProbability(knight, s.board), 100);
+  // 马：30 + 70 = 100 → 封顶 95
+  assert.strictEqual(AI.onlineProbability(knight, s.board), 95);
   const queen = R.findKing(s.board) || null;
   const q = B.listPieces(s.board).find((p) => p.kind === K.ZOMBIE_QUEEN);
   assert.strictEqual(AI.onlineProbability(q, s.board), 80);
+  put(s, K.ZOMBIE_KING, 7, 8);
+  assert.strictEqual(AI.onlineProbability(q, s.board), 95);
 });
 
 test('僵尸能攻则攻；目标优先血最低（王视为最低）', () => {

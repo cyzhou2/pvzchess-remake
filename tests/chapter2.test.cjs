@@ -82,8 +82,8 @@ test('第二章配置：4300 金币、20 天、植物数值与目标数', () => 
   assert.deepStrictEqual(D.targetCounts(2, K.KNIGHT), [1, 1, 1, 1]);
   assert.deepStrictEqual(D.pawnAttackDirs(2, 1), [[1, -1], [1, 0], [1, 1]]);
   assert.strictEqual(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE, 150);
-  assert.strictEqual(D.CH2_ECONOMY.STEEL_ARM_REFUND, 500);
-  assert.strictEqual(D.CH2_ITEMS.STEEL_ARM.cost, 500);
+  assert.strictEqual(D.CH2_ECONOMY.STEEL_ARM_REFUND, undefined);
+  assert.strictEqual(D.CH2_ITEMS.STEEL_ARM.cost, 250);
   assert.strictEqual(D.CH2_ITEMS.SUPER_POTION.cost, 700);
   assert.ok(D.itemsForChapter(2).SHOVEL_GOLD);
   assert.strictEqual(D.itemsForChapter(2).VAMPIRE_BOOK, undefined);
@@ -198,7 +198,7 @@ test('第二章铲子：次数耗尽消失，金铲保留且可强杀 2 次', ()
   assert.ok(SH.activeShovel(s));
 });
 
-test('第二章钢铁之臂：最多 2 个、王后不可、铲除全额退臂', () => {
+test('第二章钢铁之臂：最多 2 个、王后不可、铲除不退还装备费', () => {
   const s = ch2State();
   s.gold = 100000;
   const pawn1 = SH.buyAndPlacePlant(s, K.PAWN, 2, 1);
@@ -222,7 +222,7 @@ test('第二章钢铁之臂：最多 2 个、王后不可、铲除全额退臂',
   throwsReason(() => SH.buyItem(s, 'STEEL_ARM', { row: 2, col: 3 }), 'steel_arm_limit');
 
   const refund = SH.sellPlant(s, 2, 5);
-  assert.strictEqual(refund, 575);
+  assert.strictEqual(refund, 75);
   assert.strictEqual(SH.steelArmCount(s), 1);
   assert.strictEqual(king.kind, K.KING);
   assert.strictEqual(queen.kind, K.QUEEN);
@@ -374,27 +374,119 @@ test('第二章象：L1 射线穿透且反冲，L2 穿透/近战无反冲，L3 �
   assert.strictEqual(B.getCell(s5.board, 1, 1), null);
 });
 
-test('第二章车：L2 冲锋路径 2 倍/终点 1 倍，L3 连冲两次', () => {
+test('第二章车：L2 穿透子弹，L3 冲撞一次（路径 2 倍/终点 1 倍）', () => {
   const s = ch2State();
   const rook2 = put(s, K.ROOK, 2, 1);
-  put(s, K.ZOMBIE_CREW2, 2, 4);
-  put(s, K.ZOMBIE_GUARD2, 2, 8);
+  put(s, K.ZOMBIE_CREW, 2, 4);
+  put(s, K.ZOMBIE_GUARD, 2, 8);
   const r2 = C.playerAttack(s.board, rook2, 2, [{ row: 2, col: 4 }], { chapter: 2 });
-  const charge2 = r2.events.find((e) => e.type === 'charge');
-  assert.strictEqual(charge2.charges, 1);
-  assert.deepStrictEqual(charge2.hits.map((h) => h.damage), [140, 70]);
-  assert.deepStrictEqual(charge2.hits.map((h) => h.endpoint), [false, true]);
+  assert.strictEqual(r2.events.some((e) => e.type === 'charge'), false);
+  const bullet = r2.events.find((e) => e.type === 'bullet');
+  assert.deepStrictEqual(bullet.hits.map((h) => h.damage), [70, 70]);
   assert.strictEqual(r2.killed.length, 2);
 
   const s2 = ch2State();
   const rook3 = put(s2, K.ROOK, 2, 1);
-  put(s2, K.ZOMBIE_CREW2, 2, 4);
-  put(s2, K.ZOMBIE_GUARD2, 2, 8);
+  put(s2, K.ZOMBIE_CREW, 2, 4);
+  put(s2, K.ZOMBIE_GUARD, 2, 8);
   const r3 = C.playerAttack(s2.board, rook3, 3, [{ row: 2, col: 4 }], { chapter: 2 });
   const charge3 = r3.events.find((e) => e.type === 'charge');
-  assert.strictEqual(charge3.charges, 2);
-  assert.deepStrictEqual(charge3.hits.map((h) => h.damage), [320, 160]);
+  assert.strictEqual(charge3.charges, 1);
+  assert.deepStrictEqual(charge3.hits.map((h) => h.damage), [160, 80]);
+  assert.deepStrictEqual(charge3.hits.map((h) => h.endpoint), [false, true]);
   assert.strictEqual(r3.killed.length, 2);
+
+  const s3 = ch2State();
+  const rook4 = put(s3, K.ROOK, 2, 1);
+  put(s3, K.ZOMBIE_CREW, 2, 4);
+  put(s3, K.ZOMBIE_GUARD, 2, 8);
+  const r4 = C.playerAttack(s3.board, rook4, 4, [{ row: 2, col: 4 }], { chapter: 2 });
+  const charge4 = r4.events.find((e) => e.type === 'charge');
+  assert.strictEqual(charge4.charges, 1);
+  assert.deepStrictEqual(charge4.hits.map((h) => h.damage), [170, 85]);
+  assert.strictEqual(r4.killed.length, 2);
+});
+
+test('第二章全部二级僵尸：首击免疫并沿受击方向击退一格、降级；盾破后再打正常结算', () => {
+  const kinds = [
+    [K.ZOMBIE_CREW2, K.ZOMBIE_CREW],
+    [K.ZOMBIE_SABER2, K.ZOMBIE_SABER],
+    [K.ZOMBIE_GUNNER2, K.ZOMBIE_GUNNER],
+    [K.ZOMBIE_GUARD2, K.ZOMBIE_GUARD]
+  ];
+  kinds.forEach(([kind2, base]) => {
+    const s = ch2State();
+    const rook = put(s, K.ROOK, 4, 1);
+    const z = put(s, kind2, 4, 5);
+    const hp = z.hp;
+    const res = C.playerAttack(s.board, rook, 2, [{ row: 4, col: 5 }], { chapter: 2 });
+    assert.strictEqual(res.killed.length, 0, kind2);
+    assert.strictEqual(res.knocked.length, 1, kind2);
+    const kb = res.events.find((e) => e.type === 'knockback');
+    assert.strictEqual(kb.immune, true);
+    assert.deepStrictEqual(kb.dir, { dr: 0, dc: 1 });
+    assert.strictEqual(B.getCell(s.board, 4, 6), z);
+    assert.strictEqual(z.kind, base);
+    assert.strictEqual(z.hp, hp);
+
+    const res2 = C.playerAttack(s.board, rook, 2, [{ row: 4, col: 6 }], { chapter: 2 });
+    assert.strictEqual(res2.killed.length, 1);
+    assert.strictEqual(B.getCell(s.board, 4, 6), null);
+  });
+});
+
+test('第二章车对二级僵尸：子弹/冲撞各只结算一次伤害，满血二级僵尸不会被秒', () => {
+  const s = ch2State();
+  const rook2 = put(s, K.ROOK, 4, 1);
+  const crew2 = put(s, K.ZOMBIE_CREW2, 4, 4);
+  const guard2 = put(s, K.ZOMBIE_GUARD2, 4, 7);
+  const r2 = C.playerAttack(s.board, rook2, 2, [{ row: 4, col: 4 }], { chapter: 2 });
+  assert.strictEqual(r2.killed.length, 0);
+  const kb2 = r2.events.filter((e) => e.type === 'knockback');
+  assert.deepStrictEqual(kb2.map((e) => e.step), [3, 6]);
+  const bullet2 = r2.events.find((e) => e.type === 'bullet');
+  assert.deepStrictEqual(bullet2.hits, []);
+  assert.strictEqual(crew2.kind, K.ZOMBIE_CREW);
+  assert.deepStrictEqual({ row: crew2.row, col: crew2.col }, { row: 4, col: 5 });
+  assert.strictEqual(guard2.kind, K.ZOMBIE_GUARD);
+  assert.deepStrictEqual({ row: guard2.row, col: guard2.col }, { row: 4, col: 8 });
+
+  const s2 = ch2State();
+  const rook3 = put(s2, K.ROOK, 4, 1);
+  const crew2b = put(s2, K.ZOMBIE_CREW2, 4, 4);
+  const guard2b = put(s2, K.ZOMBIE_GUARD2, 4, 7);
+  const r3 = C.playerAttack(s2.board, rook3, 3, [{ row: 4, col: 4 }], { chapter: 2 });
+  const charge3 = r3.events.find((e) => e.type === 'charge');
+  assert.strictEqual(charge3.charges, 1);
+  assert.deepStrictEqual(charge3.hits, []);
+  assert.strictEqual(r3.killed.length, 0);
+  assert.strictEqual(r3.knocked.length, 2);
+  assert.strictEqual(crew2b.kind, K.ZOMBIE_CREW);
+  assert.strictEqual(crew2b.col, 5);
+  assert.strictEqual(guard2b.kind, K.ZOMBIE_GUARD);
+  assert.strictEqual(guard2b.col, 8);
+});
+
+test('第二章钢铁之臂仅本关生效：过关/跳关后全部失效', () => {
+  const s = ch2State(1);
+  s.gold = 100000;
+  ST.placeKing(s, 1, 1);
+  const pawn = SH.buyAndPlacePlant(s, K.PAWN, 2, 1);
+  SH.buyItem(s, 'STEEL_ARM', { row: 2, col: 1 });
+  assert.ok(pawn.armored);
+
+  s.phase = D.PHASE.WON;
+  s.result = 'WAVE_CLEARED';
+  PROG.advanceToNextLevel(s);
+  assert.strictEqual(s.level, 2);
+  assert.strictEqual(pawn.armored, false);
+  assert.strictEqual(SH.steelArmCount(s), 0);
+
+  SH.buyItem(s, 'STEEL_ARM', { row: 2, col: 1 });
+  assert.ok(pawn.armored);
+  PROG.jumpToLevel(s, 5);
+  assert.strictEqual(pawn.armored, false);
+  assert.strictEqual(SH.steelArmCount(s), 0);
 });
 
 test('第二章后：正前方两格自动处决（点任意一格），L3 可移动', () => {

@@ -332,7 +332,7 @@
     SHOVEL_IRON: { id: 'SHOVEL_IRON', name: '铁铲', cost: 250, uses: 8, desc: '最多铲除 8 个植物，返还半价' },
     SHOVEL_GOLD: { id: 'SHOVEL_GOLD', name: '金铲', cost: 600, uses: Infinity, goldKills: 2, desc: '无限铲植物；可强杀 2 个非后/非王僵尸' },
     TRAP: { id: 'TRAP', name: '地板陷阱', cost: 200, desc: '随机埋在 6-8 行；踩中即死，最多 1 个' },
-    STEEL_ARM: { id: 'STEEL_ARM', name: '钢铁之臂', cost: 500, desc: '装备植物免疫伤害；象不后撤、马不践踏，车仍可冲撞；场上最多 2 个' },
+    STEEL_ARM: { id: 'STEEL_ARM', name: '钢铁之臂', cost: 250, desc: '装备植物本关免疫伤害；象不后撤、马不践踏，车仍可冲撞；铲除不退还；场上最多 2 个' },
     CART: { id: 'CART', name: '小推车', cost: 200, desc: '清除一列僵尸；第 20 天禁用' },
     CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸；开局赠送一次' },
     GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车每击杀 1 个僵尸掉 25 金币' },
@@ -359,7 +359,6 @@
 
   var CH2_ECONOMY = Object.freeze(Object.assign({}, ECONOMY, {
     INITIAL_GOLD: 4300,
-    STEEL_ARM_REFUND: 500,
     STEEL_ARM_MAX: 2,
     BOSS_MAX_HP: 450,
     BOSS_SUMMON_COST: 75,

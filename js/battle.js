@@ -115,6 +115,9 @@
       if (item.type === 'beam') fx.beams.push({ from: item.from, to: item.to, color: item.color, t0: t });
       else if (item.type === 'ring') fx.rings.push({ row: item.row, col: item.col, color: item.color, t0: t });
       else if (item.type === 'float') fx.floats.push({ row: item.row, col: item.col, text: item.text, color: item.color, t0: t });
+      else if (item.type === 'projectile') {
+        fx.projectiles.push({ from: item.from, to: item.to, color: item.color, dur: item.dur || 400, t0: t });
+      }
       else if (item.type === 'move') {
         fx.motions.push({
           piece: item.piece,
@@ -134,6 +137,7 @@
       fx.rings = fx.rings.filter(function (r) { return t - r.t0 < 430; });
       fx.floats = fx.floats.filter(function (f) { return t - f.t0 < 900; });
       fx.motions = fx.motions.filter(function (m) { return t < m.t0 || t - m.t0 < m.dur + 150; });
+      fx.projectiles = fx.projectiles.filter(function (pr) { return t - pr.t0 < pr.dur + 120; });
       return fx;
     }
 
@@ -175,7 +179,7 @@
 
     function resetUi() {
       ui = freshUi();
-      fx = { beams: [], rings: [], floats: [], motions: [], shakeT0: 0 };
+      fx = { beams: [], rings: [], floats: [], motions: [], projectiles: [], shakeT0: 0 };
     }
 
     function clearSelection() {
@@ -1060,6 +1064,32 @@
             pushFx({ type: 'ring', row: hit.row, col: hit.col, color: '#d982ff' });
             pushFx({ type: 'float', row: hit.row, col: hit.col, text: '-' + fmtHp(hit.damage), color: '#f0c8ff' });
           });
+        } else if (ev.type === 'knockback') {
+          pushFx({ type: 'ring', row: ev.from.row, col: ev.from.col, color: '#9c7bff' });
+          pushFx({ type: 'float', row: ev.from.row, col: ev.from.col, text: '击退!', color: '#c9a7ff' });
+          (ev.moved || []).forEach(function (mv, i) {
+            var d = i * 55;
+            pushFx({
+              type: 'move',
+              piece: { id: mv.id, kind: mv.kind, owner: mv.owner || D.OWNER.ZOMBIE, hp: 0, maxHp: 0 },
+              path: [mv.from, mv.to],
+              dur: 220,
+              delay: d,
+              hideId: mv.id,
+              hideLead: d
+            });
+          });
+          (ev.dead || []).forEach(function (dd, i) {
+            var d2 = ((ev.moved || []).length + i) * 55;
+            pushFx({
+              type: 'move',
+              piece: { id: dd.id, kind: dd.kind, owner: dd.owner || D.OWNER.ZOMBIE, hp: 0, maxHp: 0 },
+              path: [dd.from, dd.to],
+              dur: 280,
+              delay: d2,
+              fade: true
+            });
+          });
         }
       });
       sfx('volley');
@@ -1069,6 +1099,7 @@
       }
       var msg = '【后】八方向弹幕，命中 ' + hits.length + ' 个目标（-' + fmtHp(D.plantLevelStats(chapterOf(), KIND.QUEEN, st.level).attack) + '）';
       if (res.killed.length) msg += ' · 击杀 ' + res.killed.length;
+      if (res.knocked && res.knocked.length) msg += ' · 击退 ' + res.knocked.length;
       if (res.bossTransform) {
         msg += ' · 船长变身！';
         (res.bossTransform.spawned || []).forEach(function (sp) {
@@ -1281,7 +1312,7 @@
       ui.placeHints = [];
       clearSelection();
       sfx('click');
-      setMessage('钢铁之臂：点击一个植物装备（免疫伤害、不可移动；象不后撤、马不践踏，车仍可冲撞；王/后不可装备）。', 'info');
+      setMessage('钢铁之臂：点击一个植物装备（免疫伤害、不可移动；象不后撤、马不践踏，车仍可冲撞；仅本关生效，铲除不退还装备费；王/后不可装备）。', 'info');
       refreshAll();
     }
 
@@ -1334,7 +1365,7 @@
       }
       if (ui.mode === 'CART') return '小推车：点一列清除该列僵尸';
       if (ui.mode === 'POTION_KIND') return '药水：点一个兵种卡使其瞬间满级';
-      if (ui.mode === 'STEEL_ARM') return '钢铁之臂：点一个植物装备（象不后撤、马不践踏，车仍可冲撞）';
+      if (ui.mode === 'STEEL_ARM') return '钢铁之臂：点一个植物装备（仅本关生效、铲除不退装备费；象不后撤、马不践踏，车仍可冲撞）';
       return MODE_HINT[ui.mode] || '';
     }
 
@@ -2068,12 +2099,25 @@
       var displayDmg = dmg;
       var animMs = 0;
       var hasChargeEvent = (res.events || []).some(function (ev) { return ev.type === 'charge'; });
+      var chargeEv = (res.events || []).filter(function (ev) { return ev.type === 'charge'; })[0] || null;
+      var chargeMotion = chargeEv ? rookChargeMotionPath(chargeEv, chargeEv.charges) : null;
+      var chargeDur = chargeEv ? Math.min(1100, 260 + chargeMotion.segments * 40) : 0;
+      var bulletEv = (res.events || []).filter(function (ev) { return ev.type === 'bullet'; })[0] || null;
+      var bulletDur = bulletEv ? Math.min(760, 150 + (bulletEv.path || []).length * 55) : 0;
+      var hadBullet = false;
+      var bulletHitCount = 0;
+      function stepDelay(step) {
+        if (!step) return 0;
+        if (chargeEv) return chargeDur * (step / chargeMotion.segments);
+        if (bulletEv) return bulletDur * (step / Math.max(1, (bulletEv.path || []).length));
+        return 0;
+      }
       (res.events || []).forEach(function (ev) {
         if (ev.type === 'impact') {
           if (ev.damage > 0) displayDmg = ev.damage;
           if (chapter !== 2) pushFx({ type: 'beam', from: atkPos, to: ev.at, color: '#ffe558' });
-          // 冲锋命中特效跟随车的位置延迟播放，避免在起步瞬间全部弹出
-          if (!hasChargeEvent) {
+          // 冲锋/子弹命中特效跟随投射物的位置延迟播放，避免在起步瞬间全部弹出
+          if (!hasChargeEvent && !bulletEv) {
             pushFx({ type: 'ring', row: ev.at.row, col: ev.at.col, color: '#ffb84d' });
             pushFx({ type: 'float', row: ev.at.row, col: ev.at.col, text: '-' + fmtHp(ev.damage), color: '#ffd166' });
           }
@@ -2092,12 +2136,13 @@
         } else if (ev.type === 'beam') {
           pushFx({ type: 'beam', from: ev.from, to: ev.to, color: ev.mode === 'volley' ? '#ffb5ff' : '#ffe558' });
         } else if (ev.type === 'knockback') {
-          pushFx({ type: 'beam', from: atkPos, to: ev.from, color: '#ffe558' });
-          pushFx({ type: 'ring', row: ev.from.row, col: ev.from.col, color: '#9c7bff' });
-          pushFx({ type: 'float', row: ev.from.row, col: ev.from.col, text: '击退!', color: '#c9a7ff' });
+          var kbDelay = stepDelay(ev.step);
+          pushFx({ type: 'beam', from: atkPos, to: ev.from, color: bulletEv || chargeEv ? '#8fd1ff' : '#ffe558', delay: kbDelay });
+          pushFx({ type: 'ring', row: ev.from.row, col: ev.from.col, color: '#9c7bff', delay: kbDelay });
+          pushFx({ type: 'float', row: ev.from.row, col: ev.from.col, text: '击退!', color: '#c9a7ff', delay: kbDelay });
           var kbMoves = ev.moved || [];
           kbMoves.forEach(function (mv, i) {
-            var d = i * 55;
+            var d = kbDelay + i * 55;
             pushFx({
               type: 'move',
               piece: { id: mv.id, kind: mv.kind, owner: mv.owner || D.OWNER.ZOMBIE, hp: 0, maxHp: 0 },
@@ -2124,8 +2169,7 @@
         } else if (ev.type === 'charge') {
           hadCharge = true;
           pushFx({ type: 'beam', from: ev.from, to: ev.to, color: '#8fd1ff' });
-          var motion = rookChargeMotionPath(ev, ev.charges);
-          var chargeDur = Math.min(1100, 260 + motion.segments * 40);
+          var motion = chargeMotion;
           pushFx({
             type: 'move',
             piece: motionPiece(attacker),
@@ -2145,6 +2189,16 @@
             pushFx({ type: 'float', row: hit.row, col: hit.col, text: '-' + fmtHp(hit.damage), color: '#bfe6ff', delay: at });
           });
           pushFx({ type: 'float', row: ev.to.row, col: ev.to.col, text: '冲锋!', color: '#8fd1ff', delay: chargeDur * 0.42 });
+        } else if (ev.type === 'bullet') {
+          hadBullet = true;
+          bulletHitCount = (ev.hits || []).length;
+          pushFx({ type: 'projectile', from: ev.from, to: ev.to, color: '#8fd1ff', dur: bulletDur });
+          (ev.hits || []).forEach(function (hit) {
+            var at = stepDelay(hit.step);
+            pushFx({ type: 'ring', row: hit.row, col: hit.col, color: '#8fd1ff', delay: at });
+            pushFx({ type: 'float', row: hit.row, col: hit.col, text: '-' + fmtHp(hit.damage), color: '#bfe6ff', delay: at });
+          });
+          animMs = Math.max(animMs, bulletDur + 160);
         } else if (ev.type === 'execute') {
           hadExecute = true;
           pushFx({ type: 'ring', row: ev.at.row, col: ev.at.col, color: '#ff4d4d' });
@@ -2186,6 +2240,7 @@
       }).length;
       var msg;
       if (hadVolley) msg = '【象】四向齐射，命中 ' + hitCount + ' 个目标（-' + fmtHp(displayDmg) + '）';
+      else if (hadBullet) msg = '【车】穿透子弹，命中 ' + bulletHitCount + ' 个目标（-' + fmtHp(displayDmg) + '）';
       else if (hadCharge) msg = '【车】冲锋，横扫路径上的僵尸';
       else if (hadExecute) msg = '【后】处决正前方两格目标';
       else if (chapter === 2 && attacker.kind === KIND.BISHOP) msg = '【象】射线穿透（-' + fmtHp(displayDmg) + '）';
@@ -2637,7 +2692,7 @@
       sfx('click');
       if (id === 'SUPER_POTION') setMessage('药水：拖到兵种卡上，使其瞬间满级。', 'info');
       else if (id === 'CART') setMessage('推车：拖到棋盘某一列，清除该列僵尸。', 'info');
-      else if (id === 'STEEL_ARM') setMessage('钢铁之臂：拖到一个植物上装备（象不后撤、马不践踏，车仍可冲撞；王/后不可装备）。', 'info');
+      else if (id === 'STEEL_ARM') setMessage('钢铁之臂：拖到一个植物上装备（仅本关生效、铲除不退装备费；象不后撤、马不践踏，车仍可冲撞；王/后不可装备）。', 'info');
       else if (id === 'QUEEN_BARRAGE') setMessage('后·弹幕：拖到场上的后身上，向八个方向发射穿透弹幕。', 'info');
       else setMessage('推车×8：拖到棋盘任意处，清空全屏僵尸！', 'info');
       refreshAll();
@@ -2977,7 +3032,8 @@
           '兵只能种在第 2 行；马/象/车/后限白方 1-4 行；每种植物有场上数量上限。',
           '道具可点击或拖拽：药水拖到兵种卡秒满级；推车拖到棋盘清一列；推车×8 点击需再点一次确认、拖到棋盘直接清屏；铲子拖到植物上半价返还。',
           '贪婪之瞳 / 时空爆弹也需再点一次确认购买；贪婪之瞳：非推车每击杀 1 个僵尸掉 25 金币；时空爆弹：本回合结束后僵尸暂停一回合，每关限一次；后·弹幕：后 Lv2+ 时双击道具或拖到后身上，消耗 400 金币与本次行动。',
-          '钢铁之臂：装备植物免疫伤害且战斗中不能移动；会禁锢象的后撤步与马的践踏连击，但不会阻止车的冲撞。'
+          '所有二级僵尸（含第一章二级兵）首次受击免疫伤害并被击退一格；单次伤害超过其 10 倍生命时免疫失效（如后处决、践踏 999）。第二章车 Lv2 发射一颗穿透子弹，Lv3 起冲撞一次。',
+          '钢铁之臂：装备植物本关免疫伤害且战斗中不能移动；会禁锢象的后撤步与马的践踏连击，但不会阻止车的冲撞；仅装备的关卡生效，铲除只按植物半价返还。'
         ]
       },
       {

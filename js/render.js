@@ -549,6 +549,35 @@
         ctx.stroke();
         ctx.globalAlpha = 1;
       });
+      (p.fx.projectiles || []).forEach(function (pr) {
+        var t = (now - pr.t0) / pr.dur;
+        if (t < 0 || now - pr.t0 > pr.dur + 120) return;
+        var k = Math.min(1, t);
+        var a = center(pr.from.row, pr.from.col);
+        var b = center(pr.to.row, pr.to.col);
+        var x = a.x + (b.x - a.x) * k;
+        var y = a.y + (b.y - a.y) * k;
+        ctx.globalAlpha = t > 1 ? Math.max(0, 1 - (now - pr.t0 - pr.dur) / 120) : 1;
+        var tail = Math.max(0, k - 0.2);
+        var tx = a.x + (b.x - a.x) * tail;
+        var ty = a.y + (b.y - a.y) * tail;
+        ctx.strokeStyle = pr.color || '#8fd1ff';
+        ctx.lineWidth = Math.max(2, cs * 0.055);
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        var r = cs * 0.15;
+        var grd = ctx.createRadialGradient(x, y, r * 0.15, x, y, r);
+        grd.addColorStop(0, '#ffffff');
+        grd.addColorStop(0.45, pr.color || '#8fd1ff');
+        grd.addColorStop(1, 'rgba(80,160,255,0)');
+        ctx.fillStyle = grd;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      });
       (p.fx.rings || []).forEach(function (ring) {
         var age = now - ring.t0;
         if (age < 0 || age > 400) return;
