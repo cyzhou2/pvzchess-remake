@@ -8,7 +8,7 @@
   var ST = IS_NODE ? require('./state.js') : global.PVZ.state;
 
   var PREFIX = 'pvzchess-remake:';
-  var SAVE_VERSION = 6;
+  var SAVE_VERSION = 7;
   var SLOTS_PER_CHAPTER = 3;
 
   function chapterSlotKey(chapter, slot) { return PREFIX + 'ch' + chapter + ':slot:' + slot; }
@@ -64,7 +64,7 @@
   function toSaveData(state, opts) {
     opts = opts || {};
     var pieces = B.listPieces(state.board).map(B.snapshotPiece);
-    return {
+    var data = {
       version: SAVE_VERSION,
       ts: new Date().toISOString(),
       mode: state.mode,
@@ -85,6 +85,37 @@
       result: state.result,
       debugUsed: !!opts.debugUsed
     };
+    if (opts.levelStarts) data.levelStarts = JSON.parse(JSON.stringify(opts.levelStarts));
+    return data;
+  }
+
+  // —— 每一关开头快照（存于槽位存档的 levelStarts 字段） ——
+  function recordLevelStart(levelStarts, state) {
+    levelStarts[state.level] = toSaveData(state);
+    return levelStarts;
+  }
+
+  function levelStartLevels(levelStarts) {
+    if (!levelStarts) return [];
+    return Object.keys(levelStarts)
+      .map(function (k) { return parseInt(k, 10); })
+      .filter(function (n) { return Number.isInteger(n) && n >= 1; })
+      .sort(function (a, b) { return a - b; });
+  }
+
+  // 回溯到第 level 天开头；同时删除该天之后的回溯点 —— 回溯不可撤销
+  function rewindSaveData(data, level) {
+    if (!data || !data.levelStarts) return null;
+    var snap = data.levelStarts[level];
+    if (!snap) return null;
+    var out = JSON.parse(JSON.stringify(snap));
+    var kept = {};
+    levelStartLevels(data.levelStarts).forEach(function (lv) {
+      if (lv <= level) kept[lv] = data.levelStarts[lv];
+    });
+    out.levelStarts = kept;
+    out.ts = new Date().toISOString();
+    return out;
   }
 
   function parse(raw) {
@@ -92,15 +123,19 @@
     try { return JSON.parse(raw); } catch (e) { return null; }
   }
 
-  function saveGameToSlot(chapter, slot, state, opts, store) {
+  function writeChapterSlot(chapter, slot, data, store) {
     store = store || getStore();
     if (!store) return false;
     if (!Number.isInteger(chapter) || chapter < 1) return false;
     if (!Number.isInteger(slot) || slot < 1 || slot > SLOTS_PER_CHAPTER) return false;
     try {
-      store.setItem(chapterSlotKey(chapter, slot), JSON.stringify(toSaveData(state, opts)));
+      store.setItem(chapterSlotKey(chapter, slot), JSON.stringify(data));
       return true;
     } catch (e) { return false; }
+  }
+
+  function saveGameToSlot(chapter, slot, state, opts, store) {
+    return writeChapterSlot(chapter, slot, toSaveData(state, opts), store);
   }
 
   function loadChapterSlot(chapter, slot, store) {
@@ -127,7 +162,8 @@
         gold: data.gold,
         ts: data.ts,
         result: data.result || null,
-        debugUsed: !!data.debugUsed
+        debugUsed: !!data.debugUsed,
+        rewindLevels: levelStartLevels(data.levelStarts)
       } : { slot: slot, empty: true });
     }
     return out;
@@ -256,6 +292,10 @@
     saveMeta: saveMeta,
     isChapterUnlocked: isChapterUnlocked,
     toSaveData: toSaveData,
+    recordLevelStart: recordLevelStart,
+    levelStartLevels: levelStartLevels,
+    rewindSaveData: rewindSaveData,
+    writeChapterSlot: writeChapterSlot,
     saveGameToSlot: saveGameToSlot,
     loadChapterSlot: loadChapterSlot,
     deleteChapterSlot: deleteChapterSlot,

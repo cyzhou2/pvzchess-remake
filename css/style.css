@@ -782,6 +782,7 @@ html, body {
 .save-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .save-name { font-size: 13px; font-weight: 700; }
 .save-sub { font-size: 11px; color: #7b6335; }
+.save-actions { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
 
 .help-body { font-size: 13px; }
 .help-sec { margin-bottom: 10px; }

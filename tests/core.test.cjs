@@ -403,3 +403,74 @@ test('存档序列化-还原闭环', () => {
   assert.strictEqual(s2.board[zombie.row][zombie.col].hp, zombie.hp);
   assert.strictEqual(PROG.countZombies(s2.board), PROG.countZombies(s.board));
 });
+
+test('关卡开头快照：记录、回溯并清除之后的天数', () => {
+  B.resetPieceIdCounter();
+  const starts = {};
+  const s = ST.createGameState({ level: 1 });
+  ST.placeKing(s, 1, 4);
+  STORE.recordLevelStart(starts, s);
+  s.phase = D.PHASE.WON;
+  PROG.advanceToNextLevel(s);
+  assert.strictEqual(s.level, 2);
+  const goldAt2 = s.gold;
+  STORE.recordLevelStart(starts, s);
+  s.phase = D.PHASE.WON;
+  PROG.advanceToNextLevel(s);
+  assert.strictEqual(s.level, 3);
+  STORE.recordLevelStart(starts, s);
+  s.gold = 7777;
+  assert.deepStrictEqual(STORE.levelStartLevels(starts), [1, 2, 3]);
+
+  const data = STORE.toSaveData(s, { levelStarts: starts });
+  assert.deepStrictEqual(STORE.levelStartLevels(data.levelStarts), [1, 2, 3]);
+  assert.strictEqual(data.levelStarts[2].gold, goldAt2);
+  assert.strictEqual(data.levelStarts[2].level, 2);
+  // 快照自身不再嵌套 levelStarts，避免存档体积膨胀
+  assert.strictEqual(data.levelStarts[2].levelStarts, undefined);
+
+  const rewound = STORE.rewindSaveData(data, 2);
+  assert.strictEqual(rewound.level, 2);
+  assert.strictEqual(rewound.gold, goldAt2);
+  assert.deepStrictEqual(STORE.levelStartLevels(rewound.levelStarts), [1, 2]);
+  assert.strictEqual(STORE.rewindSaveData(data, 9), null);
+
+  const s2 = ST.createGameState({ level: 1 });
+  STORE.applySaveData(s2, rewound);
+  assert.strictEqual(s2.level, 2);
+  assert.strictEqual(s2.gold, goldAt2);
+  const rewoundZombies = (rewound.pieces || []).filter((p) => p.owner === D.OWNER.ZOMBIE).length;
+  assert.strictEqual(PROG.countZombies(s2.board), rewoundZombies);
+});
+
+test('槽位存档暴露可回溯天数', () => {
+  const mem = new Map();
+  const store = {
+    get length() { return mem.size; },
+    key(i) { return Array.from(mem.keys())[i] || null; },
+    getItem(k) { return mem.has(k) ? mem.get(k) : null; },
+    setItem(k, v) { mem.set(k, String(v)); },
+    removeItem(k) { mem.delete(k); }
+  };
+  B.resetPieceIdCounter();
+  const s = ST.createGameState({ level: 1 });
+  ST.placeKing(s, 1, 4);
+  const starts = {};
+  STORE.recordLevelStart(starts, s);
+  s.phase = D.PHASE.WON;
+  PROG.advanceToNextLevel(s);
+  STORE.recordLevelStart(starts, s);
+  assert.strictEqual(STORE.saveGameToSlot(1, 2, s, { levelStarts: starts }, store), true);
+  const slots = STORE.listChapterSlots(1, store);
+  assert.strictEqual(slots[1].empty, false);
+  assert.strictEqual(slots[1].level, 2);
+  assert.deepStrictEqual(slots[1].rewindLevels, [1, 2]);
+  const raw = JSON.parse(store.getItem(STORE.PREFIX + 'ch1:slot:2'));
+  assert.strictEqual(raw.version, 7);
+  assert.deepStrictEqual(STORE.levelStartLevels(raw.levelStarts), [1, 2]);
+  const next = STORE.rewindSaveData(raw, 1);
+  assert.ok(next);
+  assert.strictEqual(STORE.writeChapterSlot(1, 2, next, store), true);
+  assert.deepStrictEqual(STORE.listChapterSlots(1, store)[1].rewindLevels, [1]);
+  assert.strictEqual(STORE.loadChapterSlot(1, 2, store).level, 1);
+});

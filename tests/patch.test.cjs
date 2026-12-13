@@ -408,7 +408,7 @@ test('存档保存时空爆弹/践踏连击/贪婪之瞳', () => {
   const knight = put(s, K.KNIGHT, 2, 3);
   s.chapterState.knightChain = { row: 2, col: 3, attackOverride: D.KNIGHT_TRAMPLE_ATTACK };
   const data = STORE.toSaveData(s);
-  assert.strictEqual(data.version, 6);
+  assert.strictEqual(data.version, 7);
   const s2 = stateOf(2);
   STORE.applySaveData(s2, data);
   assert.strictEqual(s2.ownedItems.GREEDY_EYE, 1);

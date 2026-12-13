@@ -161,6 +161,71 @@
     }
 
     // —— 存档管理（章节界面） ——
+    function snapshotTime(data, level) {
+      var snap = data.levelStarts && data.levelStarts[level];
+      if (!snap || !snap.ts) return '';
+      return String(snap.ts).slice(0, 16).replace('T', ' ');
+    }
+
+    function openSaveRewind(ch, slot) {
+      var data = STORE.loadChapterSlot(ch.id, slot.slot);
+      if (!data) return;
+      var levels = STORE.levelStartLevels(data.levelStarts);
+      var wrap = UI.el('div', 'save-body');
+      wrap.appendChild(UI.el('p', 'panel-sub', levels.length
+        ? '选择要回到的天数开头。回溯会覆盖槽位存档，并清除所选天数之后的进度，且无法恢复。'
+        : '该存档没有可回溯的关卡开头（旧版存档会在进入下一关后开始记录）。'));
+      levels.forEach(function (lv) {
+        var row = UI.el('div', 'save-row');
+        var info = UI.el('div', 'save-info');
+        info.appendChild(UI.el('span', 'save-name', '第 ' + lv + ' 天 开头'));
+        var bits = [];
+        if (typeof data.level === 'number' && lv === data.level) bits.push('存档当前天数');
+        var t = snapshotTime(data, lv);
+        if (t) bits.push('快照 ' + t);
+        info.appendChild(UI.el('span', 'save-sub', bits.join(' · ') || '—'));
+        row.appendChild(info);
+        var actions = UI.el('div', 'save-actions');
+        var btn = UI.el('button', 'btn small' + (typeof data.level === 'number' && lv === data.level ? ' primary' : ''),
+          (typeof data.level === 'number' && lv === data.level) ? '回溯到本关开头' : '回溯到第 ' + lv + ' 天');
+        btn.type = 'button';
+        btn.addEventListener('click', function () { confirmSaveRewind(ch, slot, data, lv); });
+        actions.appendChild(btn);
+        row.appendChild(actions);
+        wrap.appendChild(row);
+      });
+      var foot = UI.el('div', 'modal-actions');
+      var back = UI.el('button', 'btn', '返回存档列表');
+      back.type = 'button';
+      back.addEventListener('click', function () { openChapterSaves(ch); });
+      foot.appendChild(back);
+      wrap.appendChild(foot);
+      UI.openModal(wrap, { title: ch.name + ' · ' + ch.theme + ' · 槽位 ' + slot.slot + ' 回溯', wide: true });
+    }
+
+    function confirmSaveRewind(ch, slot, data, level) {
+      var cur = typeof data.level === 'number' ? data.level : level;
+      UI.confirmModal({
+        title: '确认回溯',
+        text: '将槽位 ' + slot.slot + ' 回溯到第 ' + level + ' 天开头？' + (level < cur
+          ? '第 ' + level + ' 天之后的进度与回溯点会被清除，'
+          : '第 ' + level + ' 天当前已进行的进度会被清除，') + '且无法撤销。',
+        okText: '确认回溯',
+        cancelText: '取消',
+        danger: true,
+        onOk: function () {
+          var next = STORE.rewindSaveData(data, level);
+          if (!next) return;
+          STORE.writeChapterSlot(ch.id, slot.slot, next);
+          sfx('click');
+          UI.closeModal();
+          if (battle) battle.resume(next, ch.id, slot.slot);
+          showScreen('battle');
+        },
+        onCancel: function () { openSaveRewind(ch, slot); }
+      });
+    }
+
     function openChapterSaves(ch) {
       meta = STORE.loadMeta();
       var slots = STORE.listChapterSlots(ch.id);
@@ -196,6 +261,7 @@
           });
           row.appendChild(newBtn);
         } else {
+          var slotActions = UI.el('div', 'save-actions');
           var openBtn = UI.el('button', 'btn small primary', '打开存档');
           openBtn.type = 'button';
           openBtn.addEventListener('click', function () {
@@ -206,7 +272,17 @@
             if (battle) battle.resume(data, ch.id, slot.slot);
             showScreen('battle');
           });
-          row.appendChild(openBtn);
+          slotActions.appendChild(openBtn);
+
+          if (slot.rewindLevels && slot.rewindLevels.length) {
+            var rewindBtn = UI.el('button', 'btn small', '回溯');
+            rewindBtn.type = 'button';
+            rewindBtn.addEventListener('click', function () {
+              sfx('click');
+              openSaveRewind(ch, slot);
+            });
+            slotActions.appendChild(rewindBtn);
+          }
 
           var delBtn = UI.el('button', 'btn small', '删除');
           delBtn.type = 'button';
@@ -228,7 +304,8 @@
               }
             });
           });
-          row.appendChild(delBtn);
+          slotActions.appendChild(delBtn);
+          row.appendChild(slotActions);
         }
         wrap.appendChild(row);
       });

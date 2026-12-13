@@ -59,6 +59,7 @@
     var rafId = 0;
     var actionToken = 0;
     var runSlot = null; // { chapter, slot }
+    var runLevelStarts = {}; // 每关开头快照（随槽位存档落盘）
     var cursorGhostEl = document.getElementById('cursor-ghost');
     var lastPointer = { x: 0, y: 0 };
     var shovelProbe = null;
@@ -363,7 +364,15 @@
 
     function saveToBoundSlot() {
       if (!state || !runSlot) return false;
-      return STORE.saveGameToSlot(runSlot.chapter, runSlot.slot, state, { debugUsed: ui ? ui.debugUsed : false });
+      return STORE.saveGameToSlot(runSlot.chapter, runSlot.slot, state, {
+        debugUsed: ui ? ui.debugUsed : false,
+        levelStarts: runLevelStarts
+      });
+    }
+
+    function recordCurrentLevelStart() {
+      if (!state) return;
+      runLevelStarts = STORE.recordLevelStart(runLevelStarts, state);
     }
 
     function autoSaveIfPossible() {
@@ -388,6 +397,8 @@
       meta = STORE.loadMeta();
       state = ST.createGameState({ chapter: chapter || 1, level: 1 });
       runSlot = { chapter: chapter || 1, slot: slot || 1 };
+      runLevelStarts = {};
+      recordCurrentLevelStart();
       resetUi();
       applyChapterTheme();
       setMessage('新存档：第 1 天，点击白方 1-4 行空格放置你的王（右上角「教程」可查看玩法）。', 'info');
@@ -430,6 +441,7 @@
       state = ST.createGameState({ chapter: chapter || 1, level: 1 });
       STORE.applySaveData(state, data);
       runSlot = { chapter: chapter || state.chapter || 1, slot: slot || 1 };
+      runLevelStarts = JSON.parse(JSON.stringify(data.levelStarts || {}));
       resetUi();
       ui.debugUsed = !!data.debugUsed;
       ui.debugOn = !!data.debugUsed;
@@ -442,6 +454,8 @@
     function resetRun() {
       actionToken += 1;
       ST.resetGameState(state);
+      runLevelStarts = {};
+      recordCurrentLevelStart();
       resetUi();
       UI.closeModal();
       applyChapterTheme();
@@ -1473,6 +1487,7 @@
             clearSelection();
             cancelModeSilent();
             PROG.jumpToLevel(state, parseInt(selJump.value, 10));
+            recordCurrentLevelStart();
             sfx('turn');
             setMessage('调试：跳转到第 ' + state.level + ' 天。', 'warn');
             refreshAll();
@@ -2395,6 +2410,7 @@
           finishAdventure();
           return;
         }
+        recordCurrentLevelStart();
         meta.bestDay = Math.max(meta.bestDay, state.level);
         saveMetaSafe();
         var msg = '第 ' + state.level + ' 天开始：新的僵尸已进场。';
@@ -2483,6 +2499,12 @@
         back1.addEventListener('click', exitToChapters);
         row.appendChild(back1);
       } else {
+        if (runLevelStarts[state.level]) {
+          var rewindBtn = UI.el('button', 'btn', '回到第 ' + state.level + ' 天开头');
+          rewindBtn.type = 'button';
+          rewindBtn.addEventListener('click', function () { confirmRewind(state.level, showResult); });
+          row.appendChild(rewindBtn);
+        }
         var again = UI.el('button', 'btn primary', '重开一局');
         again.type = 'button';
         again.addEventListener('click', resetRun);
@@ -3001,15 +3023,115 @@
       onExit('chapters');
     }
 
+    // —— 回溯：每关开头快照 ——
+    function levelSnapshotTime(level) {
+      var snap = runLevelStarts[level];
+      if (!snap || !snap.ts) return '';
+      return String(snap.ts).slice(0, 16).replace('T', ' ');
+    }
+
+    function rewindToLevel(level) {
+      if (!state || !runSlot) return false;
+      var keepDebug = !!(ui && ui.debugUsed);
+      var keepDebugOn = !!(ui && ui.debugOn);
+      var cur = STORE.toSaveData(state, { debugUsed: keepDebug, levelStarts: runLevelStarts });
+      var next = STORE.rewindSaveData(cur, level);
+      if (!next) {
+        setMessage('回溯失败：找不到第 ' + level + ' 天的开头快照。', 'error');
+        return false;
+      }
+      actionToken += 1;
+      replay.skip();
+      UI.closeModal();
+      var nextState = ST.createGameState({ chapter: next.chapter || 1, level: 1 });
+      STORE.applySaveData(nextState, next);
+      state = nextState;
+      runLevelStarts = JSON.parse(JSON.stringify(next.levelStarts || {}));
+      resetUi();
+      ui.debugUsed = keepDebug || !!next.debugUsed;
+      ui.debugOn = keepDebugOn;
+      applyChapterTheme();
+      if (audio && audio.startBgm) audio.startBgm(state.chapter);
+      var msg = '已回溯到第 ' + level + ' 天开头：之后的天数进度已清除，无法恢复。';
+      if (!R.findKing(state.board)) msg += ' 请先在白方 1-4 行放置你的王。';
+      setMessage(msg, 'warn');
+      saveToBoundSlot();
+      sfx('turn');
+      refreshAll();
+      return true;
+    }
+
+    function confirmRewind(level, backFn) {
+      var text = '回到第 ' + level + ' 天开头？' + (level < state.level
+        ? '第 ' + level + ' 天之后的进度与回溯点将被清除，'
+        : '第 ' + level + ' 天当前已进行的进度将被清除，') + '且无法撤销。';
+      UI.confirmModal({
+        title: '确认回溯',
+        text: text,
+        okText: '确认回溯',
+        cancelText: '取消',
+        danger: true,
+        onOk: function () { rewindToLevel(level); },
+        onCancel: function () { if (backFn) backFn(); }
+      });
+    }
+
+    function openRewindPicker() {
+      if (!state) return;
+      var levels = STORE.levelStartLevels(runLevelStarts);
+      var wrap = UI.el('div', 'save-body');
+      wrap.appendChild(UI.el('p', 'panel-sub', levels.length
+        ? '选择要回到的天数开头。回溯后，所选天数之后的进度与回溯点会被清除，且无法恢复。'
+        : '当前存档还没有可回溯的关卡开头（旧版存档会在进入下一关后开始记录）。'));
+      levels.forEach(function (lv) {
+        var row = UI.el('div', 'save-row');
+        var info = UI.el('div', 'save-info');
+        info.appendChild(UI.el('span', 'save-name', '第 ' + lv + ' 天 开头'));
+        var bits = [];
+        if (lv === state.level) bits.push('当前天数');
+        var t = levelSnapshotTime(lv);
+        if (t) bits.push('快照 ' + t);
+        info.appendChild(UI.el('span', 'save-sub', bits.join(' · ') || '—'));
+        row.appendChild(info);
+        var actions = UI.el('div', 'save-actions');
+        var btn = UI.el('button', 'btn small' + (lv === state.level ? ' primary' : ''),
+          lv === state.level ? '回到本关开头' : '回溯到第 ' + lv + ' 天');
+        btn.type = 'button';
+        btn.addEventListener('click', function () { confirmRewind(lv, openRewindPicker); });
+        actions.appendChild(btn);
+        row.appendChild(actions);
+        wrap.appendChild(row);
+      });
+      var foot = UI.el('div', 'modal-actions');
+      var back = UI.el('button', 'btn', '返回');
+      back.type = 'button';
+      back.addEventListener('click', confirmExit);
+      foot.appendChild(back);
+      wrap.appendChild(foot);
+      UI.openModal(wrap, { title: '回溯关卡', wide: true });
+    }
+
     function confirmExit() {
       if (!state) { exitToChapters(); return; }
-      UI.confirmModal({
-        title: '返回章节',
-        text: '返回章节选择？布阵阶段的进度会自动保存到当前存档槽，之后可在章节界面继续。',
-        okText: '返回章节',
-        cancelText: '继续游戏',
-        onOk: exitToChapters
-      });
+      var wrap = UI.el('div', 'modal-body');
+      wrap.appendChild(UI.el('p', 'modal-text',
+        '布阵阶段的进度会自动保存到当前存档槽。也可以回溯到某一关的开头——回溯会清除之后的天数进度，且无法恢复。'));
+      var row = UI.el('div', 'modal-actions');
+      var backBtn = UI.el('button', 'btn primary', '继续游戏');
+      backBtn.type = 'button';
+      backBtn.addEventListener('click', UI.closeModal);
+      row.appendChild(backBtn);
+      var rwBtn = UI.el('button', 'btn', '回溯关卡');
+      rwBtn.type = 'button';
+      rwBtn.disabled = STORE.levelStartLevels(runLevelStarts).length === 0;
+      rwBtn.addEventListener('click', openRewindPicker);
+      row.appendChild(rwBtn);
+      var exitBtn = UI.el('button', 'btn danger-ghost', '返回章节');
+      exitBtn.type = 'button';
+      exitBtn.addEventListener('click', exitToChapters);
+      row.appendChild(exitBtn);
+      wrap.appendChild(row);
+      UI.openModal(wrap, { title: '游戏菜单' });
     }
 
     // —— 教学（分页，常驻入口，不主动弹出） ——
@@ -3052,7 +3174,8 @@
         lines: [
           '王不能攻击、移动或被铲除；王被击倒即失守。',
           '清空场上所有僵尸即进入下一天，共 20 天。',
-          '兵走到第 8 行可升变为马/象/车/后，落回白方 1-4 行；进度会自动存档。'
+          '兵走到第 8 行可升变为马/象/车/后，落回白方 1-4 行；进度会自动存档。',
+          '右上角「菜单」→「回溯关卡」可回到本关或更早关卡的开头；确认后该关之后的进度会被清除，不可撤销。'
         ]
       }
     ];
