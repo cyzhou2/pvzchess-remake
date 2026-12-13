@@ -168,7 +168,7 @@ test('铲掉连击中的马立即结束额外回合', () => {
   assert.strictEqual(s.phase, D.PHASE.ZOMBIE_TURN);
 });
 
-test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长同样 50', () => {
+test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长同样 25', () => {
   const s = stateOf(2);
   beginTurn(s);
   s.ownedItems.GREEDY_EYE = 1;
@@ -179,8 +179,8 @@ test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长同样
   const goldBefore = s.gold;
   const res = PROG.playerAttackAction(s, { row: 4, col: 4 }, [{ row: 2, col: 3 }]);
   assert.strictEqual(res.greedyRewards.length, 1);
-  assert.strictEqual(res.greedyRewards[0].gold, 50);
-  assert.strictEqual(s.gold, goldBefore + 50);
+  assert.strictEqual(res.greedyRewards[0].gold, 25);
+  assert.strictEqual(s.gold, goldBefore + 25);
 
   const cartState = stateOf(2);
   cartState.ownedItems.GREEDY_EYE = 1;
@@ -197,8 +197,8 @@ test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长同样
   put(shovelState, K.ZOMBIE_CREW, 8, 2);
   const shovelBefore = shovelState.gold;
   const killed = SH.goldKillZombie(shovelState, 8, 2);
-  assert.strictEqual(killed.greedyReward.gold, 50);
-  assert.strictEqual(shovelState.gold, shovelBefore + 50);
+  assert.strictEqual(killed.greedyReward.gold, 25);
+  assert.strictEqual(shovelState.gold, shovelBefore + 25);
 
   const trapState = stateOf(2);
   trapState.ownedItems.GREEDY_EYE = 1;
@@ -206,15 +206,15 @@ test('贪婪之瞳：攻击/陷阱/金铲掉钱，推车不掉钱，船长同样
   put(trapState, K.ZOMBIE_CREW, 6, 1);
   const trapBefore = trapState.gold;
   const trapEvt = BOSS.handleSpawnTrap(trapState);
-  assert.strictEqual(trapEvt.greedyReward.gold, 50);
-  assert.strictEqual(trapState.gold, trapBefore + 50);
+  assert.strictEqual(trapEvt.greedyReward.gold, 25);
+  assert.strictEqual(trapState.gold, trapBefore + 25);
 
   const bossState = stateOf(2);
   bossState.ownedItems.GREEDY_EYE = 1;
   const bossGold = bossState.gold;
   const reward = C.grantGreedyReward(bossState, K.ZOMBIE_CAPTAIN, { row: 8, col: 4 });
   assert.strictEqual(reward.gold, D.GREEDY_KILL_GOLD);
-  assert.strictEqual(bossState.gold, bossGold + 50);
+  assert.strictEqual(bossState.gold, bossGold + 25);
 
   assert.strictEqual(D.itemSpec(1, 'GREEDY_EYE').cost, 1500);
   assert.strictEqual(D.itemSpec(2, 'GREEDY_EYE').cost, 1500);
@@ -307,6 +307,64 @@ test('后·弹幕：Lv2 解锁、穿队友、400 金币、八方向命中并消�
   put(poor, K.QUEEN, 4, 4);
   put(poor, K.ZOMBIE_CREW, 4, 6);
   throwsReason(() => PROG.queenBarrageAction(poor), 'insufficient_gold');
+});
+
+test('车冲撞：己方植物阻挡目标枚举，钢铁之臂不阻止冲撞', () => {
+  assert.strictEqual(D.itemSpec(2, 'STEEL_ARM').cost, 500);
+  assert.strictEqual(D.itemSpec(2, 'SUPER_POTION').cost, 700);
+
+  const s = stateOf(2);
+  beginTurn(s);
+  const rookA = put(s, K.ROOK, 2, 1, { armored: true });
+  const rookB = put(s, K.ROOK, 2, 2, { armored: true });
+  put(s, K.ZOMBIE_CREW, 2, 4);
+  put(s, K.ZOMBIE_CREW, 7, 8);
+
+  const targetsA = R.rookChargeTargets(rookA, s.board);
+  assert.strictEqual(targetsA.some((t) => t.row === 2 && t.col === 4), false);
+  const targetsB = R.rookChargeTargets(rookB, s.board);
+  assert.strictEqual(targetsB.some((t) => t.row === 2 && t.col === 4), true);
+
+  throwsReason(() => PROG.playerAttackAction(s, { row: 2, col: 1 }, [{ row: 2, col: 4 }]), 'no_target');
+  const res = PROG.playerAttackAction(s, { row: 2, col: 2 }, [{ row: 2, col: 4 }]);
+  assert.ok(res.killed.some((k) => k.kind === K.ZOMBIE_CREW));
+  assert.strictEqual(s.phase, D.PHASE.ZOMBIE_TURN);
+});
+
+test('钢铁之臂：象不后撤、马不践踏连击，攻击照常结算', () => {
+  const bishopState = stateOf(2);
+  beginTurn(bishopState);
+  const bishop = put(bishopState, K.BISHOP, 4, 4, { armored: true });
+  put(bishopState, K.ZOMBIE_CREW, 6, 6);
+  put(bishopState, K.ZOMBIE_CREW, 8, 8);
+  const bres = PROG.playerAttackAction(bishopState, { row: 4, col: 4 }, [{ row: 6, col: 6 }]);
+  assert.ok(bres.killed.some((k) => k.kind === K.ZOMBIE_CREW));
+  assert.deepStrictEqual({ row: bishop.row, col: bishop.col }, { row: 4, col: 4 });
+  assert.strictEqual(bres.events.some((e) => e.type === 'recoil_move' || e.type === 'recoil_death'), false);
+
+  const plainState = stateOf(2);
+  beginTurn(plainState);
+  const plainBishop = put(plainState, K.BISHOP, 4, 4);
+  put(plainState, K.ZOMBIE_CREW, 6, 6);
+  put(plainState, K.ZOMBIE_CREW, 8, 8);
+  const pres = PROG.playerAttackAction(plainState, { row: 4, col: 4 }, [{ row: 6, col: 6 }]);
+  assert.deepStrictEqual({ row: plainBishop.row, col: plainBishop.col }, { row: 3, col: 3 });
+  assert.ok(pres.events.some((e) => e.type === 'recoil_move'));
+
+  const knightState = stateOf(2);
+  beginTurn(knightState);
+  knightState.species.level[K.KNIGHT] = 3;
+  const knight = put(knightState, K.KNIGHT, 4, 4, { armored: true });
+  put(knightState, K.ZOMBIE_CREW, 2, 3);
+  put(knightState, K.ZOMBIE_CREW, 3, 1);
+  put(knightState, K.ZOMBIE_CREW, 8, 8);
+  const kres = PROG.playerAttackAction(knightState, { row: 4, col: 4 }, [{ row: 2, col: 3 }]);
+  assert.ok(kres.killed.some((k) => k.kind === K.ZOMBIE_CREW));
+  assert.strictEqual(!!kres.extraTurn, false);
+  assert.deepStrictEqual({ row: knight.row, col: knight.col }, { row: 4, col: 4 });
+  assert.strictEqual(PROG.getKnightChain(knightState), null);
+  assert.strictEqual(kres.events.some((e) => e.type === 'trample'), false);
+  assert.strictEqual(knightState.phase, D.PHASE.ZOMBIE_TURN);
 });
 
 test('存档保存时空爆弹/践踏连击/贪婪之瞳', () => {

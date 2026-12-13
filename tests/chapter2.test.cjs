@@ -82,7 +82,9 @@ test('第二章配置：4300 金币、20 天、植物数值与目标数', () => 
   assert.deepStrictEqual(D.targetCounts(2, K.KNIGHT), [1, 1, 1, 1]);
   assert.deepStrictEqual(D.pawnAttackDirs(2, 1), [[1, -1], [1, 0], [1, 1]]);
   assert.strictEqual(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE, 150);
-  assert.strictEqual(D.CH2_ECONOMY.STEEL_ARM_REFUND, 300);
+  assert.strictEqual(D.CH2_ECONOMY.STEEL_ARM_REFUND, 500);
+  assert.strictEqual(D.CH2_ITEMS.STEEL_ARM.cost, 500);
+  assert.strictEqual(D.CH2_ITEMS.SUPER_POTION.cost, 700);
   assert.ok(D.itemsForChapter(2).SHOVEL_GOLD);
   assert.strictEqual(D.itemsForChapter(2).VAMPIRE_BOOK, undefined);
 });
@@ -220,7 +222,7 @@ test('第二章钢铁之臂：最多 2 个、王后不可、铲除全额退臂',
   throwsReason(() => SH.buyItem(s, 'STEEL_ARM', { row: 2, col: 3 }), 'steel_arm_limit');
 
   const refund = SH.sellPlant(s, 2, 5);
-  assert.strictEqual(refund, 375);
+  assert.strictEqual(refund, 575);
   assert.strictEqual(SH.steelArmCount(s), 1);
   assert.strictEqual(king.kind, K.KING);
   assert.strictEqual(queen.kind, K.QUEEN);

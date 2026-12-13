@@ -218,7 +218,8 @@
         }
         bishopResult = ch2BishopAttack(board, attacker, level, targets, events, killed);
       }
-      if (bishopResult.recoil) applyBishopRecoil(board, attacker, bishopResult, events, lost);
+      // 钢铁之臂禁锢象的后撤步：照常攻击但不后坐
+      if (bishopResult.recoil && !attacker.armored) applyBishopRecoil(board, attacker, bishopResult, events, lost);
       return { killed: killed, knocked: [], events: events, lost: lost };
     }
 

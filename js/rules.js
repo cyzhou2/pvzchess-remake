@@ -122,11 +122,25 @@
     return out;
   }
 
-  // 车冲刺候选：同行/同列的所有僵尸，点选方向后冲刺
+  // 车冲刺候选：沿四个方向收集僵尸，遇到己方植物即被挡住；
+  // 与 rookChargePath 保持一致，避免把无法冲刺的目标暴露给 UI 与自动攻击
   function rookChargeTargets(piece, board) {
-    return B.listPieces(board).filter(function (p) {
-      return p.owner !== piece.owner && (p.row === piece.row || p.col === piece.col);
-    }).map(function (p) { return { row: p.row, col: p.col }; });
+    var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    var out = [];
+    dirs.forEach(function (d) {
+      var row = piece.row + d[0];
+      var col = piece.col + d[1];
+      while (B.isInBounds(row, col)) {
+        var cell = B.getCell(board, row, col);
+        if (cell) {
+          if (cell.owner === piece.owner) break;
+          out.push({ row: row, col: col });
+        }
+        row += d[0];
+        col += d[1];
+      }
+    });
+    return out;
   }
 
   // 车冲刺路径：从车前方一格到棋盘边缘；被己方植物挡住；穿过僵尸

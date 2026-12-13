@@ -318,24 +318,24 @@
     CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸（直接过关）' },
     SHOVEL: { id: 'SHOVEL', name: '铲子', cost: 0, desc: '免费：点击或拖到植物上铲除，返还半价金币' },
     VAMPIRE_BOOK: { id: 'VAMPIRE_BOOK', name: '吸血书', cost: 1000, desc: '每级 +10% 金币转化率，满 5 级（仅无尽）' },
-    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车每击杀 1 个僵尸掉 50 金币' },
+    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车每击杀 1 个僵尸掉 25 金币' },
     TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '购买即启动：本次行动结束后僵尸时间暂停一回合；每关限一次，清空当日则吞掉' },
     QUEEN_BARRAGE: { id: 'QUEEN_BARRAGE', name: '后·弹幕', cost: 400, desc: '后 Lv2+：向八个方向发射无限穿透、无视友军阻挡的弹幕' }
   };
 
   // —— 第二章道具 ——
   var CH2_ITEMS = {
-    SUPER_POTION: { id: 'SUPER_POTION', name: '满级药水', cost: 450, desc: '选定兵种瞬间满级（可对王使用）' },
+    SUPER_POTION: { id: 'SUPER_POTION', name: '满级药水', cost: 700, desc: '选定兵种瞬间满级（可对王使用）' },
     GOLD_GAINER: { id: 'GOLD_GAINER', name: '金币人', cost: 550, desc: '每波结束 +50 金币；点击需二次确认' },
     GOLD_GAINER_PLUS: { id: 'GOLD_GAINER_PLUS', name: '金币人 PLUS', cost: 1000, desc: '每波结束 +100 金币；点击需二次确认' },
     SHOVEL_WOOD: { id: 'SHOVEL_WOOD', name: '木铲', cost: 150, uses: 4, desc: '最多铲除 4 个植物，返还半价' },
     SHOVEL_IRON: { id: 'SHOVEL_IRON', name: '铁铲', cost: 250, uses: 8, desc: '最多铲除 8 个植物，返还半价' },
     SHOVEL_GOLD: { id: 'SHOVEL_GOLD', name: '金铲', cost: 600, uses: Infinity, goldKills: 2, desc: '无限铲植物；可强杀 2 个非后/非王僵尸' },
     TRAP: { id: 'TRAP', name: '地板陷阱', cost: 200, desc: '随机埋在 6-8 行；踩中即死，最多 1 个' },
-    STEEL_ARM: { id: 'STEEL_ARM', name: '钢铁之臂', cost: 300, desc: '装备植物免疫伤害；场上最多 2 个' },
+    STEEL_ARM: { id: 'STEEL_ARM', name: '钢铁之臂', cost: 500, desc: '装备植物免疫伤害；象不后撤、马不践踏，车仍可冲撞；场上最多 2 个' },
     CART: { id: 'CART', name: '小推车', cost: 200, desc: '清除一列僵尸；第 20 天禁用' },
     CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸；开局赠送一次' },
-    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车每击杀 1 个僵尸掉 50 金币' },
+    GREEDY_EYE: { id: 'GREEDY_EYE', name: '贪婪之瞳', cost: 1500, desc: '被动：非推车每击杀 1 个僵尸掉 25 金币' },
     TIME_BOMB: { id: 'TIME_BOMB', name: '时空爆弹', cost: 350, desc: '购买即启动：本次行动结束后僵尸时间暂停一回合；每关限一次，清空当日则吞掉' },
     QUEEN_BARRAGE: { id: 'QUEEN_BARRAGE', name: '后·弹幕', cost: 400, desc: '后 Lv2+：向八个方向发射无限穿透、无视友军阻挡的弹幕' }
   };
@@ -359,7 +359,7 @@
 
   var CH2_ECONOMY = Object.freeze(Object.assign({}, ECONOMY, {
     INITIAL_GOLD: 4300,
-    STEEL_ARM_REFUND: 300,
+    STEEL_ARM_REFUND: 500,
     STEEL_ARM_MAX: 2,
     BOSS_MAX_HP: 450,
     BOSS_SUMMON_COST: 75,
@@ -368,7 +368,7 @@
     TRAP_BOSS_DAMAGE: 150
   }));
 
-  var GREEDY_KILL_GOLD = 50; // 非推车击杀固定掉落
+  var GREEDY_KILL_GOLD = 25; // 非推车击杀固定掉落
   var KNIGHT_TRAMPLE_ATTACK = 9990; // 临时攻击力 999（内部 ×10）
   var QUEEN_BARRAGE_MIN_LEVEL = 2;
 
@@ -445,7 +445,7 @@
     };
   }
 
-  // 贪婪之瞳：非推车击杀固定掉落 50 金币（含尸王 / 船长）
+  // 贪婪之瞳：非推车击杀固定掉落 25 金币（含尸王 / 船长）
   function greedyGoldForZombie(chapter, zombieKind) {
     return ZOMBIES[zombieKind] ? GREEDY_KILL_GOLD : 0;
   }

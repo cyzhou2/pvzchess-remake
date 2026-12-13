@@ -61,7 +61,7 @@
     return piece;
   }
 
-  // 半价卖出（残血可，王不可）；钢铁之臂退还 300 并释放一个臂位
+  // 半价卖出（残血可，王不可）；钢铁之臂按购买价全额退还并释放一个臂位
   function sellPlant(state, row, col) {
     var piece = B.getCell(state.board, row, col);
     if (!piece) throw E.gameError(REASON.RECYCLE_EMPTY_CELL);
@@ -70,7 +70,7 @@
     var economy = economyOf(state);
     var refund = Math.floor(D.plantSpec(chapterOf(state), piece.kind).cost * economy.SELL_REFUND_RATIO);
     if (piece.armored && chapterOf(state) === 2) {
-      refund += economy.STEEL_ARM_REFUND || 300;
+      refund += economy.STEEL_ARM_REFUND || 500;
     }
     state.gold += refund;
     B.setCell(state.board, row, col, null);

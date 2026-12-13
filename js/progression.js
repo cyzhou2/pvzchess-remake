@@ -141,7 +141,8 @@
       var killedBoss = res.killed.filter(function (k) { return k.kind === KIND.ZOMBIE_CAPTAIN; })[0];
       bossTransform = BOSS.afterDamage(state, killedBoss);
     }
-    var trample = applyKnightTrample(state.board, attacker, level, res.killed, res.events);
+    // 钢铁之臂禁锢马的践踏与连击：照常攻击但不触发践踏
+    var trample = attacker.armored ? null : applyKnightTrample(state.board, attacker, level, res.killed, res.events);
     if (trample && trample.extraTurn && countZombies(state.board) > 0) {
       state.chapterState.knightChain = {
         row: attacker.row,
