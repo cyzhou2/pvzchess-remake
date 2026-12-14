@@ -309,11 +309,179 @@
   }
   var CH2_TOTAL_LEVELS = 20;
 
+  // —— 训练场：第一章之前的 5 关新手教程（chapter 0，规则沿用第一章） ——
+  // 第 3 关能量豆关：后在 b3，沿 a4←(b4..b8)←(c4,d5,e6,f7,g8) 三条射线的 11 只僵尸兵
+  var T3_RAY_PAWNS = [
+    zs(KIND.ZOMBIE_PAWN, 4, 1),
+    zs(KIND.ZOMBIE_PAWN, 4, 2), zs(KIND.ZOMBIE_PAWN, 5, 2), zs(KIND.ZOMBIE_PAWN, 6, 2),
+    zs(KIND.ZOMBIE_PAWN, 7, 2), zs(KIND.ZOMBIE_PAWN, 8, 2),
+    zs(KIND.ZOMBIE_PAWN, 4, 3), zs(KIND.ZOMBIE_PAWN, 5, 4), zs(KIND.ZOMBIE_PAWN, 6, 5),
+    zs(KIND.ZOMBIE_PAWN, 7, 6), zs(KIND.ZOMBIE_PAWN, 8, 7)
+  ];
+  // 第 3 关后半压境的小兵：a8/b8/c8/d8 共 4 只（等弹幕清场并停顿片刻后才出现）
+  var T3_PRESS_PAWNS = [
+    zs(KIND.ZOMBIE_PAWN, 8, 1), zs(KIND.ZOMBIE_PAWN, 8, 2),
+    zs(KIND.ZOMBIE_PAWN, 8, 3), zs(KIND.ZOMBIE_PAWN, 8, 4)
+  ];
+  // 第 4 关：先手的 a2 目标与另外两个兵（b5、d4），它们下一轮挪到 b4、d3
+  var T4_OPENING = [zs(KIND.ZOMBIE_PAWN, 2, 1), zs(KIND.ZOMBIE_PAWN, 5, 2), zs(KIND.ZOMBIE_PAWN, 4, 4)];
+  // 第 4 关后半：f4 僵尸兵、g2 僵尸后、h4 僵尸象
+  var T4_GROUP2 = [zs(KIND.ZOMBIE_PAWN, 4, 6), zs(KIND.ZOMBIE_QUEEN, 2, 7), zs(KIND.ZOMBIE_BISHOP, 4, 8)];
+  // 第 5 关：e8 僵尸后 + e2 满级植物车；最后一波僵尸半场（第 5-8 行）逐格随机堆砌车/后
+  var T5_SCENE = { zombie: zs(KIND.ZOMBIE_QUEEN, 8, 5), plant: { kind: KIND.ROOK, row: 2, col: 5 } };
+  var T5_LAST_WAVE = { rowMin: 5, rowMax: 8 };
+  var T2_ZOMBIES = [
+    zs(KIND.ZOMBIE_PAWN, 8, 1), zs(KIND.ZOMBIE_PAWN, 7, 1), zs(KIND.ZOMBIE_PAWN, 6, 1),
+    zs(KIND.ZOMBIE_PAWN, 8, 2), zs(KIND.ZOMBIE_PAWN, 7, 3), zs(KIND.ZOMBIE_PAWN, 6, 4),
+    zs(KIND.ZOMBIE_KNIGHT, 7, 8)
+  ];
+  var TRAINING = {
+    id: 0,
+    name: '训练场',
+    theme: '新兵营',
+    days: 5,
+    initialGold: 10000,
+    levels: [
+      null,
+      {
+        title: '实战演练',
+        goal: 'tutorial',
+        gold: 10000,
+        hint: '跟着训练官：王放 e1，依次摆好车、马、象、后、兵，再按提示消灭 4 只僵尸。',
+        done: '第 1 课完成：放王、按指定格布阵、拖动先手开波、双击自动攻击与任意方式击杀僵尸。双击僵尸会自动让能造成最大伤害的植物出手。'
+      },
+      {
+        title: '布阵与升级',
+        goal: 'tutorial',
+        gold: 10000,
+        hint: '拖能量豆调整站位：象→h1、后→b3，铲掉马与兵，再给车、象灌满级药水，开战后用满级象一次穿透三只兵。',
+        done: '第 2 课完成：能量豆调整站位、铲子返还半价、药水瞬间满级。车与象升级会提高攻击与穿透目标数，升到满级还可以移动。',
+        knightPath: [
+          { from: { row: 7, col: 8 }, to: { row: 6, col: 7 } },
+          { from: { row: 6, col: 7 }, to: { row: 4, col: 6 } },
+          { from: { row: 4, col: 6 }, to: { row: 3, col: 4 } }
+        ],
+        // 正常流程沿用第 1 关留下的阵型；直接进入 / 缺少快照时按这套阵型补全
+        plants: [
+          { kind: KIND.PAWN, cells: [[4, 8]] },
+          { kind: KIND.ROOK, cells: [[1, 1]] },
+          { kind: KIND.KNIGHT, cells: [[1, 2]] },
+          { kind: KIND.BISHOP, cells: [[1, 3]] },
+          { kind: KIND.QUEEN, cells: [[1, 4]] },
+          { kind: KIND.KING, cells: [[1, 5]] }
+        ]
+      },
+      {
+        title: '后·弹幕与兵升变',
+        goal: 'tutorial',
+        gold: 10000,
+        hint: '能量豆给某个兵种 +1 升级能量（升级能量也能花 100 金购买）：把能量豆拖到【后】卡上，再连点【后】卡把它升到 Lv2，解锁移动与「后·弹幕」。',
+        done: '第 3 课完成：能量豆 = 指定兵种 +1 升级能量（也可 100 金购买）；后 Lv2 解锁移动与「后·弹幕」；铲子半价返还；药水秒满级；兵走到底线要升变为马/象/车/后并落回白方 1-4 行。'
+      },
+      {
+        title: '践踏与连击',
+        goal: 'tutorial',
+        gold: 7600,
+        hint: '不用能量豆：点【马】卡花金币买升级能量升到 Lv2，放到 c3，先下手为强践踏 a2 的僵尸兵，再学会连续击倒与 999 攻击力。',
+        done: '第 4 课完成：马 Lv2 践踏落到尸体格，Lv3 践踏后获得额外回合并可用同一匹马连续击倒，Lv4 践踏后本回合攻击力临时变为 999，可秒杀后与王等高血量僵尸。'
+      },
+      {
+        title: '紧急时刻 · 道具',
+        goal: 'tutorial',
+        gold: 6450,
+        hint: '清空己方植物（王除外）后，学习金币人+（与金币人二选一）、贪婪之瞳、时空爆弹，以及小推车与全屏的推车×8。',
+        done: '第 5 课完成：金币人+ 每波 +100 金（与金币人二选一）、贪婪之瞳每击杀 +25 金、时空爆弹让僵尸暂停一回合（需预先购买）、小推车清一列、推车×8 清全屏直接过关。'
+      }
+    ],
+    layouts: [
+      null,
+      [],
+      T2_ZOMBIES,
+      T3_RAY_PAWNS,
+      [],
+      []
+    ],
+    // 每关「正常流程刚进关时」的入口快照：直接选关 / 自然推进都从这里开始
+    // species 为各兵种等级；plants / zombies 为 { kind, row, col }
+    entries: [
+      null,
+      {
+        gold: 10000,
+        species: { PAWN: 1, KNIGHT: 1, BISHOP: 1, ROOK: 1, QUEEN: 1, KING: 1 },
+        plants: [],
+        zombies: []
+      },
+      {
+        gold: 10000,
+        species: { PAWN: 1, KNIGHT: 1, BISHOP: 1, ROOK: 1, QUEEN: 1, KING: 1 },
+        plants: [
+          zs(KIND.ROOK, 1, 1), zs(KIND.KNIGHT, 1, 2), zs(KIND.BISHOP, 1, 3),
+          zs(KIND.QUEEN, 1, 4), zs(KIND.KING, 1, 5), zs(KIND.PAWN, 4, 8)
+        ],
+        zombies: T2_ZOMBIES
+      },
+      {
+        gold: 10000,
+        species: { PAWN: 1, KNIGHT: 1, BISHOP: 4, ROOK: 4, QUEEN: 1, KING: 1 },
+        plants: [
+          zs(KIND.KING, 1, 5), zs(KIND.QUEEN, 3, 2), zs(KIND.ROOK, 1, 1), zs(KIND.BISHOP, 1, 8)
+        ],
+        zombies: T3_RAY_PAWNS
+      },
+      {
+        gold: 7600,
+        species: { PAWN: 4, KNIGHT: 1, BISHOP: 4, ROOK: 4, QUEEN: 2, KING: 1 },
+        plants: [
+          zs(KIND.KING, 1, 5), zs(KIND.QUEEN, 3, 2), zs(KIND.KNIGHT, 4, 1),
+          zs(KIND.PAWN, 2, 2), zs(KIND.PAWN, 2, 3), zs(KIND.PAWN, 2, 4), zs(KIND.PAWN, 2, 8)
+        ],
+        zombies: []
+      },
+      {
+        gold: 6450,
+        species: { PAWN: 4, KNIGHT: 4, BISHOP: 4, ROOK: 4, QUEEN: 2, KING: 1 },
+        plants: [
+          zs(KIND.KING, 1, 5), zs(KIND.QUEEN, 3, 2), zs(KIND.KNIGHT, 4, 1),
+          zs(KIND.PAWN, 2, 3), zs(KIND.PAWN, 2, 4), zs(KIND.PAWN, 2, 8)
+        ],
+        zombies: []
+      }
+    ],
+    // 教程中途由训练官临时生成的波次
+    waves: {
+      l3Press: T3_PRESS_PAWNS,
+      l4Opening: T4_OPENING,
+      l4Group2: T4_GROUP2,
+      l5Scene: T5_SCENE,
+      l5LastWave: T5_LAST_WAVE
+    },
+    // 第 1 关脚本：放王后生成僵尸，随后按步骤免费布阵
+    script: {
+      king: { row: 1, col: 5 },
+      pieces: [
+        { kind: KIND.ROOK, row: 1, col: 1 },
+        { kind: KIND.KNIGHT, row: 1, col: 2 },
+        { kind: KIND.BISHOP, row: 1, col: 3 },
+        { kind: KIND.QUEEN, row: 1, col: 4 },
+        { kind: KIND.PAWN, row: 4, col: 8 }
+      ],
+      zombies: [
+        { kind: KIND.ZOMBIE_PAWN, row: 8, col: 1 },
+        { kind: KIND.ZOMBIE_PAWN, row: 5, col: 3 },
+        { kind: KIND.ZOMBIE_PAWN, row: 8, col: 4 },
+        { kind: KIND.ZOMBIE_PAWN, row: 8, col: 7 }
+      ]
+    }
+  };
+  function trainingLevel(level) { return TRAINING.levels[level] || null; }
+  function trainingEntry(level) { return TRAINING.entries[level] || null; }
+  function trainingLayout(level) { return TRAINING.layouts[level] || []; }
+
   // —— 第一章道具 ——
   var ITEMS = {
     SUPER_POTION: { id: 'SUPER_POTION', name: '超能药水', cost: 900, desc: '选定兵种瞬间满级' },
     GOLD_GAINER: { id: 'GOLD_GAINER', name: '金币人', cost: 400, desc: '每波结束 +50 金币' },
-    GOLD_GAINER_PLUS: { id: 'GOLD_GAINER_PLUS', name: '金币人 PLUS', cost: 800, desc: '每波结束 +100 金币' },
+    GOLD_GAINER_PLUS: { id: 'GOLD_GAINER_PLUS', name: '金币人+', cost: 800, desc: '每波结束 +100 金币' },
     CART: { id: 'CART', name: '小推车', cost: 500, desc: '清除一列僵尸（无视二级兵免死）' },
     CART_X8: { id: 'CART_X8', name: '小推车 ×8', cost: 1000, desc: '清除全屏僵尸（直接过关）' },
     SHOVEL: { id: 'SHOVEL', name: '铲子', cost: 0, desc: '免费：点击或拖到植物上铲除，返还半价金币' },
@@ -327,7 +495,7 @@
   var CH2_ITEMS = {
     SUPER_POTION: { id: 'SUPER_POTION', name: '满级药水', cost: 700, desc: '选定兵种瞬间满级（可对王使用）' },
     GOLD_GAINER: { id: 'GOLD_GAINER', name: '金币人', cost: 550, desc: '每波结束 +50 金币；点击需二次确认' },
-    GOLD_GAINER_PLUS: { id: 'GOLD_GAINER_PLUS', name: '金币人 PLUS', cost: 1000, desc: '每波结束 +100 金币；点击需二次确认' },
+    GOLD_GAINER_PLUS: { id: 'GOLD_GAINER_PLUS', name: '金币人+', cost: 1000, desc: '每波结束 +100 金币；点击需二次确认' },
     SHOVEL_WOOD: { id: 'SHOVEL_WOOD', name: '木铲', cost: 150, uses: 4, desc: '最多铲除 4 个植物，返还半价' },
     SHOVEL_IRON: { id: 'SHOVEL_IRON', name: '铁铲', cost: 250, uses: 8, desc: '最多铲除 8 个植物，返还半价' },
     SHOVEL_GOLD: { id: 'SHOVEL_GOLD', name: '金铲', cost: 600, uses: Infinity, goldKills: 2, desc: '无限铲植物；可强杀 2 个非后/非王僵尸' },
@@ -342,7 +510,7 @@
 
   // 经济系数（共用部分）
   var ECONOMY = Object.freeze({
-    ENERGY_PRICE_BASE: 50,
+    ENERGY_PRICE_FLAT: 100,
     SELL_REFUND_RATIO: 0.5,
     GOLD_GAINER_INCOME: 50,
     GOLD_GAINER_PLUS_INCOME: 100,
@@ -389,6 +557,10 @@
 
   // 章节剧情：进入章节与通关时展示
   var STORY = {
+    0: {
+      opening: '新兵报到！训练场共 5 关，可直接在关卡列表里任选一关练习：布阵与双击攻击、能量豆与药水、后·弹幕与兵升变、马的践踏连击、道具与推车×8。\n每关都按「正常流程刚进关」的局面开始，跟着训练官提示操作即可。',
+      ending: ''
+    },
     1: {
       opening: '僵尸，瘟疫爆发了，你们在坚守最后的城市。你的目标是带领手下的一队人守住正门，你能坚持20天吗？',
       ending: ''
@@ -421,14 +593,33 @@
   function itemSpec(chapter, itemId) { return itemsForChapter(chapter)[itemId] || null; }
   function economyForChapter(chapter) { return chapterOf(chapter) === 2 ? CH2_ECONOMY : ECONOMY; }
   function initialGold(chapter) {
+    if (chapter === 0) return TRAINING.initialGold;
     return chapterOf(chapter) === 2 ? CH2_ECONOMY.INITIAL_GOLD : INITIAL_GOLD;
   }
-  function totalLevels(chapter) { return chapterOf(chapter) === 2 ? CH2_TOTAL_LEVELS : TOTAL_LEVELS; }
+  function totalLevels(chapter) {
+    if (chapter === 0) return TRAINING.days;
+    return chapterOf(chapter) === 2 ? CH2_TOTAL_LEVELS : TOTAL_LEVELS;
+  }
   function buildLevel(chapter, level, rand) {
+    if (chapter === 0) return trainingLayout(level);
     if (chapterOf(chapter) === 2) return ch2LevelLayout(level, rand);
     return LEVELS[level] || [];
   }
   function chapterConfig(chapter) {
+    if (chapter === 0) {
+      return {
+        id: 0,
+        theme: TRAINING.theme,
+        plants: PLANTS,
+        plantLevels: PLANT_LEVELS[1],
+        targetCounts: TARGET_COUNTS,
+        items: ITEMS,
+        economy: ECONOMY,
+        initialGold: initialGold(0),
+        totalLevels: TRAINING.days,
+        story: STORY[0] || { opening: '', ending: '' }
+      };
+    }
     var ch = CHAPTERS[Math.max(0, Math.min(4, (chapter || 1) - 1))];
     return {
       id: ch.id,
@@ -487,8 +678,12 @@
     QUEEN_BARRAGE_MIN_LEVEL: QUEEN_BARRAGE_MIN_LEVEL,
     CHAPTERS: CHAPTERS,
     STORY: STORY,
+    TRAINING: TRAINING,
     GAME_NAME: GAME_NAME,
     chapterOf: chapterOf,
+    trainingLevel: trainingLevel,
+    trainingEntry: trainingEntry,
+    trainingLayout: trainingLayout,
     plantSpec: plantSpec,
     plantLevelStats: plantLevelStats,
     plantMaxLevel: plantMaxLevel,

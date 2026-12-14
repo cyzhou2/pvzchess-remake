@@ -113,7 +113,7 @@
     max_count_reached: function (d) { return kindLabel(d.kind) + ' 已达数量上限'; },
     dest_out_of_bounds: function () { return '落子位置必须在白方 1-4 行'; },
     dest_occupied: function () { return '落子位置已被占用'; },
-    gold_gainer_already_owned: function () { return '金币人与金币人 PLUS 合计只能持有 1 个'; },
+    gold_gainer_already_owned: function () { return '金币人与金币人+ 合计只能持有 1 个'; },
     vampire_book_endless_only: function () { return '吸血书仅在无尽模式出售'; },
     vampire_book_at_max: function () { return '吸血书已满级'; },
     level_out_of_range: function () { return '关卡超出范围'; },

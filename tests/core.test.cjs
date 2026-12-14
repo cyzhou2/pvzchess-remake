@@ -169,12 +169,20 @@ test('能量自动升级与满级清零', () => {
   assert.strictEqual(s.species.energy[K.PAWN], 0);
 });
 
-test('买能量价格 = 50 × (等级+1)；药水直接满级', () => {
+test('买能量统一 100 金（不随等级变化）；药水直接满级', () => {
   const s = emptyState();
   assert.strictEqual(U.energyPrice(K.PAWN, 1), 100);
+  assert.strictEqual(U.energyPrice(K.PAWN, 2), 100);
+  assert.strictEqual(U.energyPrice(K.ROOK, 3), 100);
   const price = U.buyEnergy(s.species, s, K.KNIGHT);
   assert.strictEqual(price, 100);
   assert.strictEqual(s.gold, D.INITIAL_GOLD - 100);
+  U.buyEnergy(s.species, s, K.KNIGHT);
+  assert.strictEqual(s.species.level[K.KNIGHT], 1);
+  assert.strictEqual(s.gold, D.INITIAL_GOLD - 200);
+  assert.strictEqual(U.buyEnergy(s.species, s, K.KNIGHT), 100);
+  assert.strictEqual(s.species.level[K.KNIGHT], 2);
+  assert.strictEqual(s.gold, D.INITIAL_GOLD - 300);
   U.applyPotion(s.species, K.QUEEN);
   assert.strictEqual(s.species.level[K.QUEEN], 2);
 });

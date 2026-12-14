@@ -330,7 +330,7 @@
   function advanceToNextLevel(state) {
     if (state.phase !== PHASE.WON) return { income: 0, finished: false };
     var income = SH.collectWaveIncome(state);
-    var total = D.totalLevels(chapterOf(state));
+    var total = D.totalLevels(state.chapter);
     if (state.level >= total) {
       state.result = 'WON';
       state.phase = PHASE.WON;
@@ -380,7 +380,7 @@
 
   // 调试跳关：清僵尸 → 摆目标关 → 血量回满 → 回 PLACEMENT
   function jumpToLevel(state, targetLevel) {
-    var total = D.totalLevels(chapterOf(state));
+    var total = D.totalLevels(state.chapter);
     if (!Number.isInteger(targetLevel) || targetLevel < 1 || targetLevel > total) {
       throw E.gameError(REASON.LEVEL_OUT_OF_RANGE, { max: total });
     }
@@ -419,7 +419,7 @@
   // 结算分：过关数×1000 + 击杀×40 + 剩余金币 + 通关奖 5000（第二章另加植物清算）
   function computeScore(state) {
     var e = D.economyForChapter(chapterOf(state));
-    var total = D.totalLevels(chapterOf(state));
+    var total = D.totalLevels(state.chapter);
     var cleared = state.result === 'WON' ? total : Math.max(0, state.level - 1);
     return cleared * e.SCORE_PER_LEVEL + state.stats.kills * e.SCORE_PER_KILL + state.gold +
       liquidationValue(state) + (state.result === 'WON' ? e.SCORE_WIN_BONUS : 0);

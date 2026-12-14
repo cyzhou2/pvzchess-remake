@@ -229,10 +229,82 @@
     return ch2ActionStandard(state, zombie, online, rand);
   }
 
+  // 训练场：普通僵尸只沿正下方行动；第 2 关的脚本尸马按固定路线绕后将军
+  function runTrainingZombieTurn(state) {
+    var board = state.board;
+    var events = [];
+    var lesson = D.trainingLevel(state.level);
+    var knightPath = lesson && lesson.knightPath;
+    PRESTIGE_ORDER.forEach(function (kind) {
+      var cohort = B.listPieces(board).filter(function (p) {
+        return p.owner === OWNER.ZOMBIE && p.kind === kind;
+      });
+      // 同列叠罗汉时由最下方的兵先走，整列才能一起前进一格
+      if (kind === KIND.ZOMBIE_PAWN) {
+        cohort = cohort.slice().sort(function (a, b) {
+          return a.row - b.row || a.col - b.col;
+        });
+      }
+      cohort.forEach(function (z) {
+        var cell = B.getCell(board, z.row, z.col);
+        if (!cell || cell.id !== z.id) return;
+        var from = { row: z.row, col: z.col };
+        var base = { kind: z.kind, id: z.id, online: true, from: from };
+        if (kind === KIND.ZOMBIE_KNIGHT && knightPath) {
+          var step = null;
+          for (var i = 0; i < knightPath.length; i += 1) {
+            var pathStep = knightPath[i];
+            if (pathStep.from.row === z.row && pathStep.from.col === z.col) { step = pathStep; break; }
+          }
+          if (!step || B.getCell(board, step.to.row, step.to.col)) {
+            base.action = 'idle';
+            events.push(base);
+            return;
+          }
+          moveZombie(board, z, step.to);
+          base.action = 'move';
+          base.to = { row: step.to.row, col: step.to.col };
+          events.push(base);
+          return;
+        }
+        var down = { row: z.row - 1, col: z.col };
+        if (down.row < 1) {
+          base.action = 'idle';
+          events.push(base);
+          return;
+        }
+        var occupant = B.getCell(board, down.row, down.col);
+        if (occupant) {
+          if (occupant.owner !== OWNER.PLANT) {
+            base.action = 'idle';
+            events.push(base);
+            return;
+          }
+          var targetKind = occupant.kind;
+          var res = C.zombieAttack(board, z, down);
+          base.action = 'attack';
+          base.target = down;
+          base.targetKind = targetKind;
+          base.damage = res.damage;
+          base.killed = B.snapshotPiece(res.killed);
+          base.hpAfter = res.killed ? 0 : occupant.hp;
+          events.push(base);
+          return;
+        }
+        moveZombie(board, z, down);
+        base.action = 'move';
+        base.to = down;
+        events.push(base);
+      });
+    });
+    return events;
+  }
+
   // NPC 全动：按行动顺序遍历所有存活僵尸
   function runZombieTurn(state, rand) {
     var board = state.board;
     var events = [];
+    if (state.chapter === 0) return runTrainingZombieTurn(state);
     if (state.chapter === 2) {
       CH2_ORDER.forEach(function (kind) {
         var cohort = B.listPieces(board).filter(function (p) {
@@ -288,6 +360,7 @@
     isOnline: isOnline,
     actZombie: actZombie,
     actZombieChapter2: actZombieChapter2,
+    runTrainingZombieTurn: runTrainingZombieTurn,
     runZombieTurn: runZombieTurn
   };
 

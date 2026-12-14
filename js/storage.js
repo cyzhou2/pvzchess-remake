@@ -26,6 +26,7 @@
       chaptersCleared: {},
       bestScore: 0,
       tutorialDone: false,
+      trainingDone: false,
       muted: false
     };
   }
@@ -42,6 +43,7 @@
       if (data.chaptersCleared && typeof data.chaptersCleared === 'object') meta.chaptersCleared = data.chaptersCleared;
       if (typeof data.bestScore === 'number') meta.bestScore = data.bestScore;
       if (data.tutorialDone) meta.tutorialDone = true;
+      if (data.trainingDone) meta.trainingDone = true;
       if (data.muted) meta.muted = true;
       return meta;
     } catch (e) {
@@ -68,7 +70,7 @@
       version: SAVE_VERSION,
       ts: new Date().toISOString(),
       mode: state.mode,
-      chapter: state.chapter || 1,
+      chapter: state.chapter === 0 ? 0 : (state.chapter === 2 ? 2 : 1),
       level: state.level,
       gold: state.gold,
       speciesLevel: Object.assign({}, state.species.level),
@@ -126,7 +128,7 @@
   function writeChapterSlot(chapter, slot, data, store) {
     store = store || getStore();
     if (!store) return false;
-    if (!Number.isInteger(chapter) || chapter < 1) return false;
+    if (!Number.isInteger(chapter) || chapter < 0) return false;
     if (!Number.isInteger(slot) || slot < 1 || slot > SLOTS_PER_CHAPTER) return false;
     try {
       store.setItem(chapterSlotKey(chapter, slot), JSON.stringify(data));
@@ -175,7 +177,7 @@
 
   // 把存档写回 state（就地 mutate）
   function applySaveData(state, data) {
-    var chapter = data.chapter === 2 ? 2 : 1;
+    var chapter = data.chapter === 0 ? 0 : (data.chapter === 2 ? 2 : 1);
     var meta = {
       mode: data.mode || 'CLASSIC',
       chapter: chapter,
@@ -202,7 +204,7 @@
       levels[k] = Math.max(1, Math.min(max, (typeof lv === 'number' && lv >= 1) ? lv : 1));
       energies[k] = (typeof en === 'number' && en >= 0) ? en : 0;
     });
-    state.species = { chapter: chapter, level: levels, energy: energies };
+    state.species = { chapter: chapter === 2 ? 2 : 1, level: levels, energy: energies };
 
     var cs = ST.createChapterState(chapter);
     var srcCs = data.chapterState || {};

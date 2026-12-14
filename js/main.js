@@ -28,7 +28,8 @@
 
     battle = PVZ.createBattle({
       audio: audio,
-      onExit: function () { showScreen('chapters'); }
+      onExit: function () { showScreen('chapters'); },
+      onOpenTrainingSelect: function () { if (menus) menus.openTrainingLevels(); }
     });
 
     menus = PVZ.createMenus({

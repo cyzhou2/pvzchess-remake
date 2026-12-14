@@ -62,19 +62,84 @@
         var bits = ['最高到达：第 ' + meta.bestDay + ' 天'];
         if (clearedNames.length) bits.push('已通关：' + clearedNames.join(' · '));
         if (meta.bestScore > 0) bits.push('最佳得分：' + meta.bestScore);
+        bits.push(meta.trainingDone ? '训练场已毕业' : '训练场未完成');
         titleProgress.textContent = bits.join(' · ');
       }
       updateSoundUI();
+    }
+
+    // —— 训练场 · 选关直入（第 1-5 关，无存档槽） ——
+    function openTrainingLevels() {
+      meta = STORE.loadMeta();
+      var ch = D.TRAINING;
+      var wrap = UI.el('div', 'save-body');
+      wrap.appendChild(UI.el('p', 'panel-sub',
+        '5 关任选直入，无需存档：每关都从「刚进关」的教学局面开始（植物、站位、兵种等级与金币和顺序推进时完全一致）。'));
+      for (var i = 1; i <= ch.days; i += 1) {
+        (function (lv) {
+          var lesson = D.trainingLevel(lv);
+          if (!lesson) return;
+          var row = UI.el('div', 'save-row');
+          var info = UI.el('div', 'save-info');
+          info.appendChild(UI.el('span', 'save-name', '第 ' + lv + ' 关 · ' + lesson.title));
+          info.appendChild(UI.el('span', 'save-sub', lesson.hint));
+          row.appendChild(info);
+          var actions = UI.el('div', 'save-actions');
+          var btn = UI.el('button', 'btn small primary', '开始训练');
+          btn.type = 'button';
+          btn.addEventListener('click', function () {
+            sfx('click');
+            UI.closeModal();
+            if (battle) battle.startTrainingLevel(lv);
+            showScreen('battle');
+          });
+          actions.appendChild(btn);
+          row.appendChild(actions);
+          wrap.appendChild(row);
+        }(i));
+      }
+      var foot = UI.el('div', 'modal-actions');
+      var back = UI.el('button', 'btn', '返回章节');
+      back.type = 'button';
+      back.addEventListener('click', function () { sfx('click2'); UI.closeModal(); });
+      foot.appendChild(back);
+      wrap.appendChild(foot);
+      UI.openModal(wrap, { title: ch.name + ' · ' + ch.theme + ' · 选关', wide: true });
+    }
+
+    function renderTrainingCard() {
+      var ch = D.TRAINING;
+      var done = !!meta.trainingDone;
+      var card = UI.el('div', 'chapter-card training unlocked playable' + (done ? ' cleared' : ''));
+      var head = UI.el('div', 'chapter-head');
+      head.appendChild(UI.el('span', 'chapter-num', ch.name));
+      head.appendChild(UI.el('span', 'chapter-theme', ch.theme + ' · ' + ch.days + ' 关教程'));
+      card.appendChild(head);
+      card.appendChild(UI.el('p', 'chapter-status' + (done ? ' cleared-text' : ''),
+        (done ? '已毕业 · 可重温 5 关教学' : '未完成 · 建议先完成教程') +
+        ' · 5 关选关直入（无需存档）'));
+      var actions = UI.el('div', 'chapter-actions');
+      var enter = UI.el('button', 'btn ' + (done ? 'small' : 'primary'), done ? '重温训练' : '进入训练');
+      enter.type = 'button';
+      enter.addEventListener('click', function () {
+        sfx('click');
+        openTrainingLevels();
+      });
+      actions.appendChild(enter);
+      card.appendChild(actions);
+      chapterCards.appendChild(card);
     }
 
     function refreshChapters() {
       meta = STORE.loadMeta();
       updateSoundUI();
       if (chaptersSub) {
-        chaptersSub.textContent = '进入章节后可新建 / 打开 / 删除存档（每章 ' + STORE.SLOTS_PER_CHAPTER + ' 个槽位） · 第二章可直接挑战 · 通关一章解锁下一章';
+        chaptersSub.textContent = '训练场：5 关新手教程，选关直入（无需存档） · 每章 ' +
+          STORE.SLOTS_PER_CHAPTER + ' 个存档槽位 · 第二章可直接挑战 · 通关一章解锁下一章';
       }
       if (!chapterCards) return;
       UI.clear(chapterCards);
+      renderTrainingCard();
       D.CHAPTERS.forEach(function (ch) {
         var unlocked = STORE.isChapterUnlocked(meta, ch.id);
         var cleared = !!(meta.chaptersCleared && meta.chaptersCleared[ch.id]);
@@ -170,24 +235,25 @@
     function openSaveRewind(ch, slot) {
       var data = STORE.loadChapterSlot(ch.id, slot.slot);
       if (!data) return;
+      var unit = ch.id === 0 ? '关' : '天';
       var levels = STORE.levelStartLevels(data.levelStarts);
       var wrap = UI.el('div', 'save-body');
       wrap.appendChild(UI.el('p', 'panel-sub', levels.length
-        ? '选择要回到的天数开头。回溯会覆盖槽位存档，并清除所选天数之后的进度，且无法恢复。'
+        ? '选择要回到的' + (ch.id === 0 ? '关卡' : '天数') + '开头。回溯会覆盖槽位存档，并清除所选' + (ch.id === 0 ? '关卡' : '天数') + '之后的进度，且无法恢复。'
         : '该存档没有可回溯的关卡开头（旧版存档会在进入下一关后开始记录）。'));
       levels.forEach(function (lv) {
         var row = UI.el('div', 'save-row');
         var info = UI.el('div', 'save-info');
-        info.appendChild(UI.el('span', 'save-name', '第 ' + lv + ' 天 开头'));
+        info.appendChild(UI.el('span', 'save-name', '第 ' + lv + ' ' + unit + ' 开头'));
         var bits = [];
-        if (typeof data.level === 'number' && lv === data.level) bits.push('存档当前天数');
+        if (typeof data.level === 'number' && lv === data.level) bits.push(ch.id === 0 ? '存档当前关卡' : '存档当前天数');
         var t = snapshotTime(data, lv);
         if (t) bits.push('快照 ' + t);
         info.appendChild(UI.el('span', 'save-sub', bits.join(' · ') || '—'));
         row.appendChild(info);
         var actions = UI.el('div', 'save-actions');
         var btn = UI.el('button', 'btn small' + (typeof data.level === 'number' && lv === data.level ? ' primary' : ''),
-          (typeof data.level === 'number' && lv === data.level) ? '回溯到本关开头' : '回溯到第 ' + lv + ' 天');
+          (typeof data.level === 'number' && lv === data.level) ? '回溯到本关开头' : '回溯到第 ' + lv + ' ' + unit);
         btn.type = 'button';
         btn.addEventListener('click', function () { confirmSaveRewind(ch, slot, data, lv); });
         actions.appendChild(btn);
@@ -205,11 +271,12 @@
 
     function confirmSaveRewind(ch, slot, data, level) {
       var cur = typeof data.level === 'number' ? data.level : level;
+      var unit = ch.id === 0 ? '关' : '天';
       UI.confirmModal({
         title: '确认回溯',
-        text: '将槽位 ' + slot.slot + ' 回溯到第 ' + level + ' 天开头？' + (level < cur
-          ? '第 ' + level + ' 天之后的进度与回溯点会被清除，'
-          : '第 ' + level + ' 天当前已进行的进度会被清除，') + '且无法撤销。',
+        text: '将槽位 ' + slot.slot + ' 回溯到第 ' + level + ' ' + unit + '开头？' + (level < cur
+          ? '第 ' + level + ' ' + unit + '之后的进度与回溯点会被清除，'
+          : '第 ' + level + ' ' + unit + '当前已进行的进度会被清除，') + '且无法撤销。',
         okText: '确认回溯',
         cancelText: '取消',
         danger: true,
@@ -242,7 +309,7 @@
           info.appendChild(UI.el('span', 'save-sub', '—'));
         } else {
           var date = slot.ts ? String(slot.ts).slice(0, 16).replace('T', ' ') : '';
-          var bits = ['第 ' + slot.level + ' 天 · ' + slot.gold + ' 金币'];
+          var bits = ['第 ' + slot.level + (ch.id === 0 ? ' 关' : ' 天') + ' · ' + slot.gold + ' 金币'];
           if (slot.result === 'WON') bits.push('已通关');
           if (date) bits.push(date);
           if (slot.debugUsed) bits.push('debug');
@@ -367,7 +434,8 @@
     return {
       refreshTitle: refreshTitle,
       refreshChapters: refreshChapters,
-      showPlaceholder: showPlaceholder
+      showPlaceholder: showPlaceholder,
+      openTrainingLevels: openTrainingLevels
     };
   }
 

@@ -55,7 +55,7 @@
   }
 
   function energyPrice(kind, currentLevel) {
-    return D.ECONOMY.ENERGY_PRICE_BASE * (currentLevel + 1);
+    return D.ECONOMY.ENERGY_PRICE_FLAT;
   }
 
   function buyEnergy(s, wallet, kind) {

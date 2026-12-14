@@ -71,6 +71,23 @@
     var lastTapInfo = null;
     var lastBarrageTap = 0;
     var goldDisplay = null;
+    // —— 训练场 5 关脚本教学 ——
+    var TUT = {
+      active: false,
+      steps: null,
+      index: 0,
+      boxEl: null,
+      textEl: null,
+      btnEl: null,
+      tipHandler: null,
+      posRaf: 0,
+      retrySnapshot: null, // 第 2 关攻击步骤开始时的局面快照：失败只重来这一步
+      boxExtra: '',        // 浮窗附加进度（如「已点击 N 次」）
+      energyClicks: 0,
+      promoted: false,
+      scenePlaced: false,
+      tipPending: null     // 动画 / 回放锁定期间点下的「继续」，解锁后自动推进
+    };
 
     function chapterOf() { return state && state.chapter === 2 ? 2 : 1; }
     function plantHpAt(kind, level) { return D.plantLevelStats(chapterOf(), kind, level || 1).hp; }
@@ -96,6 +113,15 @@
     function applyChapterTheme() {
       if (!screen) return;
       screen.classList.toggle('ch2', !!state && state.chapter === 2);
+    }
+
+    function isTraining() { return !!state && state.chapter === 0; }
+    function trainingLessonNow() { return isTraining() ? D.trainingLevel(state.level) : null; }
+    function levelUnit() { return isTraining() ? '关' : '天'; }
+    function chapterTitle() {
+      if (isTraining()) return D.TRAINING.name + ' · ' + D.TRAINING.theme;
+      var ch = D.CHAPTERS[(chapterOf() || 1) - 1];
+      return ch ? ch.name + ' · ' + ch.theme : '剧情';
     }
 
     function sfx(name) { if (audio) audio.play(name); }
@@ -183,6 +209,1905 @@
       fx = { beams: [], rings: [], floats: [], motions: [], projectiles: [], shakeT0: 0 };
     }
 
+    // —— 训练场 5 关：脚本化教学 ——
+    function tutorialActive() {
+      return !!(TUT.active && state && state.chapter === 0);
+    }
+
+    function tutorialStep() {
+      return tutorialActive() && TUT.steps ? TUT.steps[TUT.index] : null;
+    }
+
+    // 当前步骤允许使用的道具（拖拽 / 点击 / 道具栏启用共用）
+    function tutorialAllowedItems() {
+      if (!tutorialActive()) return [];
+      var step = tutorialStep();
+      if (!step) return [];
+      if (step.items) return step.items;
+      if (state.level === 2) {
+        if (step.mode === 'shovel') return ['SHOVEL'];
+        if (step.mode === 'potion') return ['SUPER_POTION'];
+      }
+      return [];
+    }
+
+    function tutorialAllowsItem(id) {
+      return tutorialAllowedItems().indexOf(id) >= 0;
+    }
+
+    function tutorialToolId() {
+      var list = tutorialAllowedItems();
+      return list.length ? list[0] : null;
+    }
+
+    function tutorialShopAllowed() {
+      if (!tutorialActive()) return true;
+      var step = tutorialStep();
+      if (!step) return false;
+      return !!step.shop || tutorialAllowedItems().length > 0;
+    }
+
+    function tutorialHasZombie(row, col) {
+      var p = B.getCell(state.board, row, col);
+      return !!p && p.owner === D.OWNER.ZOMBIE;
+    }
+
+    function tutorialKindAt(kind, row, col) {
+      var p = B.getCell(state.board, row, col);
+      return !!p && p.owner === D.OWNER.PLANT && p.kind === kind;
+    }
+
+    function tutorialIsTarget(sq, step) {
+      if (!step || !sq) return false;
+      if (step.cells) {
+        return step.cells.some(function (cell) { return cell.row === sq.row && cell.col === sq.col; });
+      }
+      return !!step.cell && sq.row === step.cell.row && sq.col === step.cell.col;
+    }
+
+    function tutorialCellName(cell) {
+      return cell ? B.toAlgebraic(cell.row, cell.col) : '';
+    }
+
+    function tutorialBuildSteps() {
+      var script = D.TRAINING.script;
+      var steps = [];
+      function pushSelect(species, extra) {
+        steps.push({
+          id: 'select_' + String(species).toLowerCase(),
+          mode: 'select',
+          species: species,
+          anchor: 'species',
+          text: '先点击兵种栏里的【' + D.KIND_LABEL[species] + '】。' + (extra || '')
+        });
+      }
+      function pushPlace(species, cell) {
+        steps.push({
+          id: 'place_' + String(species).toLowerCase(),
+          mode: 'place',
+          species: species,
+          cell: { row: cell.row, col: cell.col },
+          anchor: 'cell',
+          text: '把【' + D.KIND_LABEL[species] + '】放到 ' + tutorialCellName(cell) + '。'
+        });
+      }
+      function pushWait(id) {
+        steps.push({
+          id: id,
+          mode: 'wait',
+          anchor: 'species',
+          text: '僵尸行动中……等它们停下，再按训练官提示操作。'
+        });
+      }
+      pushSelect(KIND.KING, '本关只能把王放在 e1，选错或放错都要重新开始本关。');
+      pushPlace(KIND.KING, script.king);
+      script.pieces.forEach(function (p) {
+        pushSelect(p.kind);
+        pushPlace(p.kind, p);
+      });
+      var z = script.zombies;
+      var a8 = { row: z[0].row, col: z[0].col };
+      var d7 = { row: z[2].row - 1, col: z[2].col };
+      var c3 = { row: 3, col: z[1].col };
+      var g5 = { row: 5, col: z[3].col };
+      var rook = script.pieces[0];
+      steps.push({
+        id: 'first_strike',
+        mode: 'drag',
+        anchor: 'cell',
+        cell: a8,
+        from: { row: rook.row, col: rook.col },
+        fromKind: KIND.ROOK,
+        text: '三选一：能量豆出现了。本关请拖动【车】到 ' + tutorialCellName(a8) +
+          ' 的僵尸上松开，选择「先下手为强」。'
+      });
+      pushWait('wait_1');
+      steps.push({
+        id: 'double_d7',
+        mode: 'dblclick',
+        anchor: 'cell',
+        cell: d7,
+        text: '双击走到 ' + tutorialCellName(d7) +
+          ' 的僵尸：系统会让攻击力最高的【后】自动开火。'
+      });
+      pushWait('wait_2');
+      steps.push({
+        id: 'kill_c3',
+        mode: 'any',
+        anchor: 'cell',
+        cell: c3,
+        text: '消灭 ' + tutorialCellName(c3) + ' 的僵尸：把【马】拖到它身上，或直接双击。'
+      });
+      pushWait('wait_3');
+      steps.push({
+        id: 'kill_g5',
+        mode: 'any',
+        anchor: 'cell',
+        cell: g5,
+        text: '消灭 ' + tutorialCellName(g5) + ' 的僵尸：双击，或把【象】/【兵】拖到它身上。'
+      });
+      steps.push({
+        id: 'tip',
+        mode: 'tip',
+        anchor: 'cell',
+        cell: g5,
+        button: '完成训练',
+        text: '记住：双击僵尸会自动让能造成最大伤害的植物出手。第 1 课完成，点「完成训练」继续。'
+      });
+      return steps;
+    }
+
+    function tutorialBuildSteps2() {
+      var steps = [];
+      function pushWait(id) {
+        steps.push({
+          id: id,
+          mode: 'wait',
+          anchor: 'species',
+          text: '僵尸行动中……等它们全部停下再继续。'
+        });
+      }
+      steps.push({
+        id: 'bean_layout',
+        mode: 'bean',
+        anchor: 'bean',
+        text: '把能量豆拖到棋盘上，选择「调整站位」。本关要重新摆好象和后。'
+      });
+      steps.push({
+        id: 'move_bishop',
+        mode: 'layout',
+        species: KIND.BISHOP,
+        from: { row: 1, col: 3 },
+        cell: { row: 1, col: 8 },
+        anchor: 'cell',
+        text: '把【象】从 c1 移到 h1：先点象再点 h1，或按住象直接拖过去。'
+      });
+      steps.push({
+        id: 'move_queen',
+        mode: 'layout',
+        species: KIND.QUEEN,
+        from: { row: 1, col: 4 },
+        cell: { row: 3, col: 2 },
+        anchor: 'cell',
+        text: '把【后】从 d1 移到 b3，准备照顾 d 列与斜线。'
+      });
+      steps.push({
+        id: 'shovel_knight',
+        mode: 'shovel',
+        species: KIND.KNIGHT,
+        targetItem: 'SHOVEL',
+        cell: { row: 1, col: 2 },
+        anchor: 'cell',
+        text: '点道具栏的【铲子】，再点 b1 的马把它铲掉。铲除会返还半价金币（马返还 125 金）。'
+      });
+      steps.push({
+        id: 'shovel_pawn',
+        mode: 'shovel',
+        species: KIND.PAWN,
+        targetItem: 'SHOVEL',
+        cell: { row: 4, col: 8 },
+        anchor: 'cell',
+        text: '再用铲子铲掉 h4 的兵（兵返还 50 金）。本关不需要马和兵守家。'
+      });
+      steps.push({
+        id: 'potion_rook',
+        mode: 'potion',
+        species: KIND.ROOK,
+        targetItem: 'SUPER_POTION',
+        anchor: 'species',
+        text: '点道具栏的【药水】，再点【车】的兵种卡：药水让车立刻满级，穿透目标数变为 3，满级还能移动。'
+      });
+      steps.push({
+        id: 'potion_bishop',
+        mode: 'potion',
+        species: KIND.BISHOP,
+        targetItem: 'SUPER_POTION',
+        anchor: 'species',
+        text: '再买一瓶【药水】点【象】卡：象满级后一次能穿透 3 只兵，升级会增加数值，满级也可以移动。'
+      });
+      steps.push({
+        id: 'start_war',
+        mode: 'start',
+        anchor: 'bean',
+        text: '布阵完成，点「开战」。开战后所有僵尸会先行动一步。'
+      });
+      pushWait('wait_1');
+      steps.push({
+        id: 'bishop_attack',
+        mode: 'attack',
+        attackerKind: KIND.BISHOP,
+        cells: [{ row: 7, col: 2 }, { row: 6, col: 3 }, { row: 5, col: 4 }],
+        cell: { row: 7, col: 2 },
+        anchor: 'cell',
+        failText: '双击 b7 或 d5 时，攻击力更高的【后】会抢先开火，只能击杀一只。',
+        retryText: '不用从本关开头重来：重来这一步后，按住【象】把它拖到 b7 / c6 / d5 的任意一只兵身上。',
+        text: '按住【象】把它拖到 b7 / c6 / d5 的任意一只兵身上：满级象会沿斜线一次穿透三只兵。'
+      });
+      pushWait('wait_2');
+      steps.push({
+        id: 'rook_attack',
+        mode: 'attack',
+        attackerKind: KIND.ROOK,
+        cells: [{ row: 4, col: 1 }, { row: 5, col: 1 }, { row: 6, col: 1 }],
+        cell: { row: 4, col: 1 },
+        anchor: 'cell',
+        failText: '这一步要让【车】沿 a 列一次穿透 a4、a5、a6 三只兵。',
+        retryText: '不用从本关开头重来：重来这一步后，按住【车】把它拖到 a4 / a5 / a6 的任意一只兵身上。',
+        text: '剩下的三个兵走到了 a4 / a5 / a6。按住满级【车】拖到任意一只兵身上，沿 a 列一次穿透三只。'
+      });
+      pushWait('wait_3');
+      steps.push({
+        id: 'queen_capture',
+        mode: 'attack',
+        attackerKind: KIND.QUEEN,
+        cells: [{ row: 3, col: 4 }],
+        cell: { row: 3, col: 4 },
+        anchor: 'cell',
+        failText: '这一步要用【后】吃掉 d3 的尸马。',
+        retryText: '不用从本关开头重来：重来这一步后，把【后】拖到 d3 的尸马身上。',
+        text: '尸马已经绕到 d3，正对 e1 的王。把【后】拖到 d3 吃掉它，结束本关！'
+      });
+      steps.push({
+        id: 'tip',
+        mode: 'tip',
+        anchor: 'cell',
+        cell: { row: 3, col: 4 },
+        button: '完成训练',
+        text: '第 2 课完成：能量豆调整站位、铲子返还半价、药水随时满级；车与象升级会增加攻击和穿透目标数，升到满级还能移动。点「完成训练」继续。'
+      });
+      return steps;
+    }
+
+    function tutorialBuildSteps3() {
+      var steps = [];
+      steps.push({
+        id: 'bean_queen',
+        mode: 'bean',
+        species: KIND.QUEEN,
+        anchor: 'bean',
+        text: '开局三选一：把能量豆拖到【后】的兵种卡上。能量豆会给指定兵种 +1 升级能量（集满自动升级）；升级能量也可以点兵种卡花 100 金购买。'
+      });
+      steps.push({
+        id: 'queen_energy',
+        mode: 'energy',
+        species: KIND.QUEEN,
+        shop: true,
+        anchor: 'species',
+        text: '连点【后】卡买升级能量：第 1 下出现「＋能量 100金？点我」，之后每点 1 下花 100 金买 1 能量；连同能量豆的 1 点，共 9 点把后升到 Lv2（Lv2 解锁移动与技能「后·弹幕」）。'
+      });
+      steps.push({
+        id: 'shovel_rook',
+        mode: 'shovel',
+        items: ['SHOVEL'],
+        targetItem: 'SHOVEL',
+        species: KIND.ROOK,
+        cell: { row: 1, col: 1 },
+        anchor: 'cell',
+        text: '后升到 Lv2：解锁移动（蓝点）与技能「后·弹幕」。先点道具栏的【铲子】，再点 a1 的车把它铲掉（返还半价 250 金）。'
+      });
+      steps.push({
+        id: 'shovel_bishop',
+        mode: 'shovel',
+        items: ['SHOVEL'],
+        targetItem: 'SHOVEL',
+        species: KIND.BISHOP,
+        cell: { row: 1, col: 8 },
+        anchor: 'cell',
+        text: '再点【铲子】，把 h1 的象也铲掉（返还 150 金）。本关用「后·弹幕」清场，不需要车和象。'
+      });
+      steps.push({
+        id: 'queen_barrage',
+        mode: 'barrage',
+        items: ['QUEEN_BARRAGE'],
+        targetItem: 'QUEEN_BARRAGE',
+        anchor: 'item',
+        text: '后·弹幕（后 Lv2 技能，400 金 + 本次行动）：向八个方向各射一枚无限穿透、无视友军阻挡的子弹。双击道具栏的【后·弹幕】两次（或把它拖到后身上）发动，清除 b3 后射线上的 11 只僵尸兵！'
+      });
+      steps.push({
+        id: 'pawn_upgrade',
+        mode: 'upgrade',
+        items: ['SUPER_POTION'],
+        targetItem: 'SUPER_POTION',
+        species: KIND.PAWN,
+        shop: true,
+        anchor: 'species',
+        text: '射线清空了，但 4 只敌方小兵从 a8–d8 压了上来！把【兵】升到 Lv4：点道具栏【药水】再点【兵】卡一键满级（900 金）；或者直接连点【兵】卡花金币买能量（共 6 点，600 金）。'
+      });
+      steps.push({
+        id: 'plant_pawns',
+        mode: 'plant',
+        species: KIND.PAWN,
+        cells: [{ row: 2, col: 8 }],
+        shop: true,
+        anchor: 'species',
+        text: '点【兵】卡进入种植模式，把满级兵种在 h2（白方第 2 行）：只需 1 个，100 金。'
+      });
+      steps.push({
+        id: 'march',
+        mode: 'march',
+        anchor: 'species',
+        text: '敌方小兵压境！本关只能操控己方【兵】：点兵再点蓝点前进（Lv4 首次从第 2 行可走 1 格或 2 格），点红格或把兵拖到僵尸上攻击。后能扛好几下，一直把兵往前拱，直到有兵走到底线（第 8 行）！'
+      });
+      steps.push({
+        id: 'promote',
+        mode: 'promote',
+        anchor: 'species',
+        text: '有兵抵达底线（第 8 行）！兵到底线必须升变：在底部操作条选择升变兵种（马 / 象 / 车 / 后），再点白方 1-4 行的绿色空格落子——升成什么、摆在哪里由你决定。'
+      });
+      steps.push({
+        id: 'tip',
+        mode: 'tip',
+        anchor: 'species',
+        button: '完成训练',
+        text: '升变知识：兵走到第 8 行必须升变为马 / 象 / 车 / 后，并落回白方 1-4 行的空格；升变后直接继承该兵种当前的等级；受场上数量上限限制（后 1、马 / 象 / 车各 2，已达上限的兵种不可选）。点「完成训练」继续。'
+      });
+      return steps;
+    }
+
+    function tutorialBuildSteps4() {
+      var steps = [];
+      steps.push({
+        id: 'knight_lv2',
+        mode: 'energy',
+        species: KIND.KNIGHT,
+        shop: true,
+        anchor: 'species',
+        text: '本关没有能量豆：连点【马】卡 4 次（第 1 下确认，之后每下 100 金买 1 点能量，共 300 金），用升级能量把马升到 Lv2！'
+      });
+      steps.push({
+        id: 'place_knight',
+        mode: 'place_piece',
+        species: KIND.KNIGHT,
+        cell: { row: 3, col: 3 },
+        shop: true,
+        anchor: 'species',
+        text: '点【马】卡装填，再点 c3 种下 Lv2 的马（250 金）。'
+      });
+      steps.push({
+        id: 'strike_a2',
+        mode: 'strike',
+        attackerKind: KIND.KNIGHT,
+        cell: { row: 2, col: 1 },
+        anchor: 'cell',
+        text: '先下手为强！按住 c3 的马拖到 a2 的僵尸兵身上松开（也可以先点马再点 a2，或双击 a2）。Lv2 马击杀 1-4 行的僵尸会立刻落到尸体格——「践踏他们！」'
+      });
+      steps.push({
+        id: 'ack_trample',
+        mode: 'ack',
+        button: '继续',
+        next: 'knight_lv3',
+        anchor: 'species',
+        text: '践踏状态：马从 Lv2 起击杀 1-4 行的僵尸时，会立刻践踏落到尸体所在的格子。Lv3 起践踏后获得额外回合，Lv4 践踏后本回合攻击力临时变为 999。点「继续」。'
+      });
+      steps.push({
+        id: 'knight_lv3',
+        mode: 'energy',
+        species: KIND.KNIGHT,
+        shop: true,
+        anchor: 'species',
+        text: '另外两个僵尸兵挪到了 b4 和 d3。连点【马】卡 4 次（300 金）把马升到 Lv3，解锁「连续击倒」：践踏后获得额外回合，进入践踏连击——只能继续用这匹马攻击，商店仍可用，点「结束连击」或铲掉马即交出回合。'
+      });
+      steps.push({
+        id: 'chain_b4',
+        mode: 'chain',
+        attackerKind: KIND.KNIGHT,
+        cell: { row: 4, col: 2 },
+        anchor: 'cell',
+        text: '连续击倒！按住 a2 的马拖到 b4 的僵尸兵上（或双击 b4）——践踏落到 b4 后，你还有额外回合。'
+      });
+      steps.push({
+        id: 'chain_d3',
+        mode: 'chain',
+        attackerKind: KIND.KNIGHT,
+        cell: { row: 3, col: 4 },
+        anchor: 'cell',
+        text: '继续连击：把 b4 的马拖到 d3 的僵尸兵上（或双击 d3）击杀它，践踏落到 d3。'
+      });
+      steps.push({
+        id: 'knight_lv4',
+        mode: 'energy',
+        species: KIND.KNIGHT,
+        shop: true,
+        anchor: 'species',
+        text: '连击期间商店仍可用：连点【马】卡 4 次（300 金）把马升到 Lv4！Lv4 践踏后本回合攻击力临时变为 999，可以秒杀血量很高的后和王。'
+      });
+      steps.push({
+        id: 'chain_f4',
+        mode: 'chain',
+        attackerKind: KIND.KNIGHT,
+        cell: { row: 4, col: 6 },
+        anchor: 'cell',
+        text: '把 d3 的马拖到 f4 的僵尸兵上（或双击 f4）：击杀并践踏后，本回合马攻击力变为 999！'
+      });
+      steps.push({
+        id: 'chain_g2',
+        mode: 'chain',
+        attackerKind: KIND.KNIGHT,
+        cell: { row: 2, col: 7 },
+        anchor: 'cell',
+        text: '把 f4 的马拖到 g2 的僵尸后上（或双击 g2）：999 攻击力一击秒杀高血量的后！'
+      });
+      steps.push({
+        id: 'chain_h4',
+        mode: 'chain',
+        attackerKind: KIND.KNIGHT,
+        cell: { row: 4, col: 8 },
+        anchor: 'cell',
+        text: '最后把 g2 的马拖到 h4 的僵尸象上（或双击 h4）：践踏连击解决最后一个敌人！'
+      });
+      steps.push({
+        id: 'tip',
+        mode: 'tip',
+        anchor: 'species',
+        button: '完成训练',
+        text: '第 4 课完成：升级能量还能这样花金币购买；马 Lv2 践踏落到尸体格，Lv3 践踏后获得额外回合并可连续击倒，Lv4 践踏后本回合攻击力变为 999，可秒杀后与王。点「完成训练」继续。'
+      });
+      return steps;
+    }
+
+    function tutorialBuildSteps5() {
+      var steps = [];
+      steps.push({
+        id: 'buy_gainer_plus',
+        mode: 'item',
+        itemId: 'GOLD_GAINER_PLUS',
+        targetItem: 'GOLD_GAINER_PLUS',
+        items: ['GOLD_GAINER_PLUS'],
+        anchor: 'item',
+        text: '道具栏里的【金币人+】每波结束额外产出 100 金币（800 金）。双击它两次确认购买。注意：金币人（每波 +50）与金币人+ 二选一，合计只能持有 1 个，不能同时买。'
+      });
+      steps.push({
+        id: 'buy_greedy',
+        mode: 'item',
+        itemId: 'GREEDY_EYE',
+        targetItem: 'GREEDY_EYE',
+        items: ['GREEDY_EYE'],
+        anchor: 'item',
+        text: '再双击道具栏的【贪婪之瞳】（1500 金）确认购买：被动效果，非推车每击杀 1 个僵尸额外掉落 25 金币。'
+      });
+      steps.push({
+        id: 'place_scene',
+        mode: 'auto',
+        anchor: 'cell',
+        cell: { row: 8, col: 5 },
+        text: '看棋盘：e8 出现了一只僵尸后，我方 e2 就位一辆满级车。'
+      });
+      steps.push({
+        id: 'strike_queen',
+        mode: 'strike',
+        attackerKind: KIND.ROOK,
+        cell: { row: 8, col: 5 },
+        anchor: 'cell',
+        text: '先下手为强！按住 e2 的车拖到 e8 的僵尸后身上（或先点车再点 e8，或双击 e8）：满级车沿 e 列开火，打掉僵尸后 7 点血量（它还剩 2）。'
+      });
+      steps.push({
+        id: 'buy_time_bomb',
+        mode: 'item',
+        itemId: 'TIME_BOMB',
+        targetItem: 'TIME_BOMB',
+        items: ['TIME_BOMB'],
+        anchor: 'item',
+        text: '通常这回合结束后，僵尸后会反击打死 e2 的车！训练官已替你按下「时间暂停」：僵尸暂停一回合，你可以连续行动两次。现在双击【时空爆弹】两次（350 金）确认购买——实际对局里，时空爆弹必须在第一次出手前预先买好，购买即启动。'
+      });
+      steps.push({
+        id: 'second_strike',
+        mode: 'strike',
+        attackerKind: KIND.ROOK,
+        cell: { row: 8, col: 5 },
+        anchor: 'cell',
+        text: '第二回合：再让 e2 的车攻击 e8 的僵尸后（拖动 / 点选 / 双击皆可），击败它！'
+      });
+      steps.push({
+        id: 'last_wave',
+        mode: 'last_wave',
+        targetItem: 'CART_X8',
+        items: ['CART', 'CART_X8'],
+        anchor: 'item',
+        text: '非常紧急的时刻！最后一波：僵尸半场（第 5-8 行）每一格都堆满了僵尸车或僵尸后！【小推车】只能清除一列（500 金），根本清不完；【推车×8】能清空全屏直接过关（1000 金，本关赠送一次免费额度）。双击道具栏的【推车×8】两次清场！'
+      });
+      steps.push({
+        id: 'tip',
+        mode: 'tip',
+        anchor: 'species',
+        button: '完成训练',
+        text: '第 5 课完成：金币人+ 与金币人二选一、贪婪之瞳击杀掉金币、时空爆弹需预先购买（购买即启动，暂停僵尸一回合）、小推车清一列、推车×8 清全屏。点「完成训练」结束训练营！'
+      });
+      return steps;
+    }
+
+    function tutorialClearModes() {
+      if (!ui) return;
+      ui.mode = 'IDLE';
+      ui.pendingKind = null;
+      ui.placeHints = [];
+      ui.cartCol = 0;
+      ui.layoutPick = null;
+      ui.dragShovel = false;
+      ui.dragKind = null;
+      ui.dragPlant = null;
+      ui.dragAttack = null;
+      ui.dragBean = false;
+      ui.dragItem = null;
+      ui.cartX8Armed = false;
+      ui.gainerArmed = null;
+      ui.itemArmed = null;
+      ui.energyConfirmKind = null;
+    }
+
+    function tutorialEnsureBox() {
+      if (TUT.boxEl) return;
+      var box = document.createElement('div');
+      box.className = 'tutorial-box hidden';
+      box.id = 'tutorial-box';
+      var label = document.createElement('div');
+      label.className = 'tb-label';
+      label.textContent = '训练官';
+      var text = document.createElement('div');
+      text.className = 'tb-text';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn primary tb-btn hidden';
+      btn.addEventListener('click', function () {
+        if (TUT.tipHandler) TUT.tipHandler();
+      });
+      box.appendChild(label);
+      box.appendChild(text);
+      box.appendChild(btn);
+      document.body.appendChild(box);
+      TUT.boxEl = box;
+      TUT.textEl = text;
+      TUT.btnEl = btn;
+    }
+
+    function tutorialHideBox() {
+      if (TUT.boxEl) TUT.boxEl.classList.add('hidden');
+    }
+
+    function tutorialBoxText(step) {
+      var base = typeof step.text === 'function' ? step.text() : step.text;
+      return (base || '') + (TUT.boxExtra || '');
+    }
+
+    function tutorialUpdateBox() {
+      var step = tutorialStep();
+      if (!step || !TUT.boxEl || TUT.boxEl.classList.contains('hidden')) return;
+      TUT.textEl.textContent = tutorialBoxText(step);
+      tutorialPositionBox();
+    }
+
+    function tutorialShowBox(step) {
+      if (!step) { tutorialHideBox(); return; }
+      tutorialEnsureBox();
+      TUT.textEl.textContent = tutorialBoxText(step);
+      var showBtn = step.mode === 'tip' || step.mode === 'ack';
+      TUT.btnEl.classList.toggle('hidden', !showBtn);
+      if (showBtn) {
+        TUT.btnEl.textContent = step.button || (step.mode === 'ack' ? '继续' : '完成训练');
+        if (step.mode === 'tip') {
+          TUT.tipHandler = tutorialCompleteLesson;
+        } else {
+          TUT.tipHandler = function () {
+            if (!ui || !TUT.active || tutorialStep() !== step) return;
+            if (ui.locked || ui.transitioning) {
+              TUT.tipPending = step;
+              setMessage('训练官：好的，这一步结算完就继续。', 'info');
+              return;
+            }
+            if (step.next) tutorialAdvanceTo(step.next);
+            refreshAll();
+          };
+        }
+      } else {
+        TUT.tipHandler = null;
+      }
+      TUT.boxEl.classList.remove('hidden');
+      tutorialPositionBox();
+      tutorialPositionSoon();
+    }
+
+    function tutorialPositionSoon() {
+      if (!TUT.active) return;
+      var raf = global.requestAnimationFrame || function (fn) { return global.setTimeout(fn, 16); };
+      if (TUT.posRaf) return;
+      TUT.posRaf = raf(function () {
+        TUT.posRaf = 0;
+        tutorialPositionBox();
+      });
+    }
+
+    function tutorialVisibleRect(el) {
+      if (!el || !el.getBoundingClientRect) return null;
+      var cs = global.getComputedStyle ? global.getComputedStyle(el) : null;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return null;
+      var r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return null;
+      return r;
+    }
+
+    // 道具格查找：贪婪之瞳 / 时空爆弹没有 data-item（不能拖拽），按名称回退
+    function tutorialFindItemTile(id) {
+      if (!itemBar || !id) return null;
+      var tile = itemBar.querySelector('.item-tile[data-item="' + id + '"]');
+      if (tile) return tile;
+      var names = { GREEDY_EYE: '贪婪之瞳', TIME_BOMB: '时空爆弹' };
+      var name = names[id];
+      if (!name) return null;
+      var tiles = itemBar.querySelectorAll('.item-tile');
+      for (var i = 0; i < tiles.length; i += 1) {
+        var n = tiles[i].querySelector('.it-name');
+        if (n && n.textContent === name) return tiles[i];
+      }
+      return null;
+    }
+
+    function tutorialAnchorRect(step) {
+      if (step.anchor === 'item') {
+        var tile = tutorialFindItemTile(step.targetItem || step.itemId);
+        var tr = tutorialVisibleRect(tile);
+        if (tr) return tr;
+      }
+      if (step.anchor === 'bean' && beanSlot) {
+        return tutorialVisibleRect(beanSlot.querySelector('.bean')) || tutorialVisibleRect(beanSlot);
+      }
+      if (step.anchor === 'species' && speciesBar) {
+        if (step.species) {
+          var st = speciesBar.querySelector('.species-tile[data-kind="' + step.species + '"]');
+          var sr = tutorialVisibleRect(st);
+          if (sr) return sr;
+        }
+        return tutorialVisibleRect(speciesBar);
+      }
+      if (step.cell && canvas) {
+        var cr = canvas.getBoundingClientRect();
+        var r = renderer.cellRect(step.cell.row, step.cell.col);
+        return { left: cr.left + r.x, top: cr.top + r.y, right: cr.left + r.x + r.w, bottom: cr.top + r.y + r.h };
+      }
+      return null;
+    }
+
+    function tutorialRectOverlap(a, b) {
+      var w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      var h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return (w > 0 && h > 0) ? w * h : 0;
+    }
+
+    // 浮窗定位：锚定目标元素（兵种卡 / 道具 / 能量豆 / 棋盘格），
+    // 依次尝试目标上下左右、整个操作区上下左右与屏幕角落，避开所有操作控件与目标本身。
+    function tutorialPositionBox() {
+      if (!TUT.active || !TUT.boxEl || TUT.boxEl.classList.contains('hidden')) return;
+      if (!screen || !screen.classList.contains('active')) return;
+      var step = tutorialStep();
+      if (!step) return;
+      var bw = TUT.boxEl.offsetWidth;
+      var bh = TUT.boxEl.offsetHeight;
+      var vw = global.innerWidth || 800;
+      var vh = global.innerHeight || 600;
+      var anchor = tutorialAnchorRect(step);
+      var obstacles = [];
+      function addObstacle(el) {
+        var r = tutorialVisibleRect(el);
+        if (r) obstacles.push(r);
+      }
+      addObstacle(beanSlot);
+      if (speciesBar) {
+        var speciesTiles = speciesBar.querySelectorAll('.species-tile');
+        for (var s = 0; s < speciesTiles.length; s += 1) addObstacle(speciesTiles[s]);
+      }
+      if (itemBar) {
+        var itemTiles = itemBar.querySelectorAll('.item-tile');
+        for (var t = 0; t < itemTiles.length; t += 1) addObstacle(itemTiles[t]);
+      }
+      addObstacle(panelEl);
+      var topBtns = document.querySelectorAll('.battle-top-right .btn');
+      for (var k = 0; k < topBtns.length; k += 1) addObstacle(topBtns[k]);
+      var ctrl = null;
+      obstacles.forEach(function (r) {
+        if (!ctrl) {
+          ctrl = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        } else {
+          ctrl.left = Math.min(ctrl.left, r.left);
+          ctrl.top = Math.min(ctrl.top, r.top);
+          ctrl.right = Math.max(ctrl.right, r.right);
+          ctrl.bottom = Math.max(ctrl.bottom, r.bottom);
+        }
+      });
+      if (anchor) obstacles.push(anchor);
+      function clampBox(left, top) {
+        left = Math.max(6, Math.min(vw - bw - 6, left));
+        top = Math.max(6, Math.min(vh - bh - 6, top));
+        return { left: left, top: top, right: left + bw, bottom: top + bh };
+      }
+      var cands = [];
+      function addCand(left, top) { cands.push(clampBox(left, top)); }
+      if (anchor) {
+        var acx = (anchor.left + anchor.right) / 2;
+        var acy = (anchor.top + anchor.bottom) / 2;
+        addCand(acx - bw / 2, anchor.top - bh - 10);
+        addCand(acx - bw / 2, anchor.bottom + 10);
+        addCand(anchor.left - bw - 10, acy - bh / 2);
+        addCand(anchor.right + 10, acy - bh / 2);
+      }
+      if (ctrl) {
+        var ccx = (ctrl.left + ctrl.right) / 2;
+        addCand(ccx - bw / 2, ctrl.top - bh - 10);
+        addCand(ccx - bw / 2, ctrl.bottom + 10);
+        addCand(ctrl.right + 10, ctrl.top);
+        addCand(ctrl.left - bw - 10, ctrl.top);
+      }
+      addCand(vw / 2 - bw / 2, 12);
+      addCand(vw / 2 - bw / 2, vh - bh - 12);
+      addCand(12, vh / 2 - bh / 2);
+      addCand(vw - bw - 12, vh / 2 - bh / 2);
+      var best = null;
+      var bestArea = Infinity;
+      for (var i = 0; i < cands.length; i += 1) {
+        var c = cands[i];
+        var area = 0;
+        for (var j = 0; j < obstacles.length; j += 1) area += tutorialRectOverlap(c, obstacles[j]);
+        if (area < 1) { best = c; bestArea = 0; break; }
+        if (area < bestArea) { bestArea = area; best = c; }
+      }
+      if (!best) best = clampBox(vw / 2 - bw / 2, 80);
+      TUT.boxEl.style.left = Math.round(best.left) + 'px';
+      TUT.boxEl.style.top = Math.round(best.top) + 'px';
+    }
+
+    function tutorialApplyStep() {
+      var step = tutorialStep();
+      if (!step || !ui) return;
+      // 升变步骤沿用已打开的升变选择条，不要清掉 PROMOTION_PICK
+      var keepPromo = step.mode === 'promote' && ui.mode === 'PROMOTION_PICK';
+      tutorialClearModes();
+      if (keepPromo) ui.mode = 'PROMOTION_PICK';
+      clearSelection();
+      TUT.boxExtra = '';
+      if (step.mode === 'place') {
+        ui.mode = 'PLACE_PLANT';
+        ui.pendingKind = step.species;
+        ui.placeHints = [{ row: step.cell.row, col: step.cell.col }];
+      }
+      tutorialShowBox(step);
+    }
+
+    function tutorialSetIndex(idx) {
+      if (!TUT.steps || idx < 0 || idx >= TUT.steps.length) return;
+      TUT.index = idx;
+      TUT.energyClicks = 0;
+      TUT.tipPending = null;
+      tutorialApplyStep();
+      if (state && ui) {
+        var cur = tutorialStep();
+        TUT.retrySnapshot = (cur && cur.mode === 'attack' && state.chapter === 0 && state.level === 2)
+          ? JSON.parse(JSON.stringify(STORE.toSaveData(state, {})))
+          : null;
+        ui.attackableZombies = computeAttackableZombies();
+        refreshSpecies();
+        refreshBean();
+        refreshItems();
+      }
+    }
+
+    function tutorialAdvanceTo(id) {
+      if (!TUT.steps) return;
+      for (var i = 0; i < TUT.steps.length; i += 1) {
+        if (TUT.steps[i].id === id) {
+          if (i !== TUT.index) tutorialSetIndex(i);
+          return;
+        }
+      }
+    }
+
+    function tutorialStart() {
+      if (!state || state.chapter !== 0) return;
+      if (state.level < 1 || state.level > 5) return;
+      if (state.phase === PHASE.WON || state.phase === PHASE.LOST) return;
+      var builders = {
+        1: tutorialBuildSteps, 2: tutorialBuildSteps2, 3: tutorialBuildSteps3,
+        4: tutorialBuildSteps4, 5: tutorialBuildSteps5
+      };
+      var lesson = D.trainingLevel(state.level);
+      TUT.active = true;
+      TUT.steps = builders[state.level]();
+      TUT.index = 0;
+      TUT.tipHandler = null;
+      TUT.retrySnapshot = null;
+      TUT.boxExtra = '';
+      TUT.energyClicks = 0;
+      TUT.promoted = false;
+      TUT.scenePlaced = false;
+      TUT.group2Spawned = false;
+      TUT.tipPending = null;
+      lastTapInfo = null;
+      if (ui) {
+        ui.locked = false;
+        ui.transitioning = false;
+      }
+      tutorialApplyStep();
+      setMessage('训练场 · 第 ' + state.level + '/5 关「' + lesson.title + '」：跟着训练官一步步操作。', 'info');
+      refreshAll();
+    }
+
+    function tutorialStop() {
+      TUT.active = false;
+      TUT.steps = null;
+      TUT.index = 0;
+      TUT.tipHandler = null;
+      TUT.retrySnapshot = null;
+      TUT.posRaf = 0;
+      TUT.boxExtra = '';
+      TUT.energyClicks = 0;
+      TUT.promoted = false;
+      TUT.scenePlaced = false;
+      TUT.group2Spawned = false;
+      TUT.tipPending = null;
+      tutorialHideBox();
+    }
+
+    function tutorialSync() {
+      if (!tutorialActive()) return;
+      // 锁定期间点下的「继续」：解锁后自动推进到下一步
+      if (TUT.tipPending) {
+        var pend = TUT.tipPending;
+        if (tutorialStep() !== pend) {
+          TUT.tipPending = null;
+        } else if (ui && !ui.locked && !ui.transitioning) {
+          TUT.tipPending = null;
+          if (pend.next) tutorialAdvanceTo(pend.next);
+        }
+      }
+      var step = tutorialStep();
+      if (!step) return;
+      if (state.level === 2) {
+        tutorialSync2(step);
+        tutorialPositionSoon();
+        return;
+      }
+      if (state.level === 3) {
+        tutorialSync3(step);
+        tutorialPositionSoon();
+        return;
+      }
+      if (state.level === 4) {
+        tutorialSync4(step);
+        tutorialPositionSoon();
+        return;
+      }
+      if (state.level === 5) {
+        tutorialSync5(step);
+        tutorialPositionSoon();
+        return;
+      }
+      if (step.id === 'first_strike' && !tutorialHasZombie(step.cell.row, step.cell.col)) {
+        tutorialAdvanceTo('wait_1');
+        return;
+      }
+      if (step.id === 'wait_1' && !ui.locked && state.phase === PHASE.PLAYER_TURN &&
+          tutorialHasZombie(7, 4)) {
+        tutorialAdvanceTo('double_d7');
+        return;
+      }
+      if (step.id === 'double_d7' && !tutorialHasZombie(7, 4)) {
+        if (!ui.locked && state.phase === PHASE.PLAYER_TURN && tutorialHasZombie(3, 3)) tutorialAdvanceTo('kill_c3');
+        else tutorialAdvanceTo('wait_2');
+        return;
+      }
+      if (step.id === 'wait_2' && !ui.locked && state.phase === PHASE.PLAYER_TURN && tutorialHasZombie(3, 3)) {
+        tutorialAdvanceTo('kill_c3');
+        return;
+      }
+      if (step.id === 'kill_c3' && !tutorialHasZombie(3, 3)) {
+        if (!ui.locked && state.phase === PHASE.PLAYER_TURN && tutorialHasZombie(5, 7)) tutorialAdvanceTo('kill_g5');
+        else tutorialAdvanceTo('wait_3');
+        return;
+      }
+      if (step.id === 'wait_3' && !ui.locked && state.phase === PHASE.PLAYER_TURN && tutorialHasZombie(5, 7)) {
+        tutorialAdvanceTo('kill_g5');
+        return;
+      }
+      if (step.id === 'kill_g5' && state.phase === PHASE.WON) {
+        tutorialAdvanceTo('tip');
+        return;
+      }
+      tutorialPositionSoon();
+    }
+
+    function tutorialSync2(step) {
+      function ready() {
+        return !ui.locked && !ui.transitioning && state.phase === PHASE.PLAYER_TURN;
+      }
+      function cellsEmpty(cells) {
+        return cells.every(function (cell) { return !B.getCell(state.board, cell.row, cell.col); });
+      }
+      if (step.id === 'bean_layout' && state.preChoice === PRE.LAYOUT) {
+        tutorialAdvanceTo('move_bishop');
+        return;
+      }
+      if (step.id === 'move_bishop' && tutorialKindAt(KIND.BISHOP, 1, 8)) {
+        tutorialAdvanceTo('move_queen');
+        return;
+      }
+      if (step.id === 'move_queen' && tutorialKindAt(KIND.QUEEN, 3, 2)) {
+        tutorialAdvanceTo('shovel_knight');
+        return;
+      }
+      if (step.id === 'shovel_knight' && !B.getCell(state.board, 1, 2)) {
+        tutorialAdvanceTo('shovel_pawn');
+        return;
+      }
+      if (step.id === 'shovel_pawn' && !B.getCell(state.board, 4, 8)) {
+        tutorialAdvanceTo('potion_rook');
+        return;
+      }
+      if (step.id === 'potion_rook' &&
+          state.species.level[KIND.ROOK] >= specOf(KIND.ROOK).maxLevel) {
+        tutorialAdvanceTo('potion_bishop');
+        return;
+      }
+      if (step.id === 'potion_bishop' &&
+          state.species.level[KIND.BISHOP] >= specOf(KIND.BISHOP).maxLevel) {
+        tutorialAdvanceTo('start_war');
+        return;
+      }
+      if (step.id === 'start_war' && state.phase !== PHASE.PLACEMENT) {
+        tutorialAdvanceTo('wait_1');
+        return;
+      }
+      if (step.id === 'wait_1' && ready() &&
+          tutorialHasZombie(7, 2) && tutorialHasZombie(6, 3) && tutorialHasZombie(5, 4)) {
+        tutorialAdvanceTo('bishop_attack');
+        return;
+      }
+      if (step.id === 'bishop_attack' &&
+          cellsEmpty([{ row: 7, col: 2 }, { row: 6, col: 3 }, { row: 5, col: 4 }])) {
+        tutorialAdvanceTo('wait_2');
+        return;
+      }
+      if (step.id === 'wait_2' && ready() &&
+          tutorialHasZombie(4, 1) && tutorialHasZombie(5, 1) && tutorialHasZombie(6, 1)) {
+        tutorialAdvanceTo('rook_attack');
+        return;
+      }
+      if (step.id === 'rook_attack' &&
+          cellsEmpty([{ row: 4, col: 1 }, { row: 5, col: 1 }, { row: 6, col: 1 }])) {
+        tutorialAdvanceTo('wait_3');
+        return;
+      }
+      if (step.id === 'wait_3' && ready() && tutorialHasZombie(3, 4)) {
+        tutorialAdvanceTo('queen_capture');
+        return;
+      }
+      if (step.id === 'queen_capture' &&
+          (state.phase === PHASE.WON || !tutorialHasZombie(3, 4))) {
+        tutorialAdvanceTo('tip');
+        return;
+      }
+      tutorialPositionSoon();
+    }
+
+    function tutorialReady() {
+      return !!ui && !ui.locked && !ui.transitioning &&
+        state.phase === PHASE.PLAYER_TURN && !state.playerActed;
+    }
+
+    function tutorialCanAct() {
+      if (!ui || ui.locked || ui.transitioning) return false;
+      if (state.phase === PHASE.PLACEMENT) return true;
+      return state.phase === PHASE.PLAYER_TURN && !state.playerActed;
+    }
+
+    function tutorialArmPlant(kind, cells) {
+      ui.mode = 'PLACE_PLANT';
+      ui.pendingKind = kind;
+      ui.placeHints = cells.slice();
+      ui.energyConfirmKind = null;
+      clearSelection();
+    }
+
+    function tutorialRefreshAfterAdvance() {
+      if (!ui || !state) return;
+      ui.attackableZombies = computeAttackableZombies();
+      refreshHud();
+      refreshSpecies();
+      refreshBean();
+      refreshItems();
+      refreshPanel();
+      updateCursorGhost();
+    }
+
+    var L3_PAWN_CELLS = [
+      { row: 2, col: 8 }
+    ];
+
+    function tutorialSync3(step) {
+      var remain = L3_PAWN_CELLS.filter(function (c) { return !B.getCell(state.board, c.row, c.col); });
+      if (step.id === 'bean_queen' && state.preChoice === PRE.UPGRADE) {
+        tutorialAdvanceTo('queen_energy');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'queen_energy' && state.species.level[KIND.QUEEN] >= 2) {
+        if (state.phase === PHASE.PLACEMENT) {
+          state.firstStrikeActive = true;
+          PROG.startWave(state);
+          sfx('turn');
+          setMessage('后已升到 Lv2：本关自动先手，先铲除多余植物，再用「后·弹幕」。', 'success');
+        }
+        tutorialAdvanceTo('shovel_rook');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'shovel_rook' && !B.getCell(state.board, 1, 1)) {
+        tutorialAdvanceTo('shovel_bishop');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'shovel_bishop' && !B.getCell(state.board, 1, 8)) {
+        tutorialAdvanceTo('queen_barrage');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'pawn_upgrade' && state.species.level[KIND.PAWN] >= 4) {
+        tutorialAdvanceTo('plant_pawns');
+        if (tutorialReady()) tutorialArmPlant(KIND.PAWN, remain);
+        setMessage('兵已升到 Lv4！把满级兵种到 h2（100 金）。', 'success');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'plant_pawns') {
+        if (!remain.length) {
+          tutorialAdvanceTo('march');
+          setMessage('满级兵已就位！敌方小兵压境：点兵再点蓝点前进、点红格攻击。', 'warn');
+          tutorialRefreshAfterAdvance();
+          return;
+        }
+        if (tutorialReady() && (ui.mode !== 'PLACE_PLANT' || ui.pendingKind !== KIND.PAWN)) {
+          tutorialArmPlant(KIND.PAWN, remain);
+          refreshPanel();
+          updateCursorGhost();
+        }
+        return;
+      }
+      if (step.id === 'march' && ui.mode === 'PROMOTION_PICK') {
+        tutorialAdvanceTo('promote');
+        refreshPanel();
+        return;
+      }
+      if (step.id === 'promote' && TUT.promoted) {
+        tutorialAdvanceTo('tip');
+        refreshPanel();
+        return;
+      }
+    }
+
+    function tutorialSync4(step) {
+      if (step.id === 'knight_lv2' && state.species.level[KIND.KNIGHT] >= 2) {
+        tutorialAdvanceTo('place_knight');
+        if (tutorialCanAct() && !(ui.mode === 'PLACE_PLANT' && ui.pendingKind === KIND.KNIGHT)) {
+          tutorialArmPlant(KIND.KNIGHT, [{ row: 3, col: 3 }]);
+        }
+        setMessage('马已升到 Lv2！点【马】卡装填，再点 c3 种下（250 金）。', 'success');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'place_knight') {
+        if (tutorialKindAt(KIND.KNIGHT, 3, 3)) {
+          ST.spawnTrainingWave(state, D.TRAINING.waves.l4Opening);
+          if (state.phase === PHASE.PLACEMENT && state.preChoice === null) {
+            PROG.applyPreChoice(state, PRE.FIRST_STRIKE);
+            PROG.startWave(state);
+          }
+          sfx('turn');
+          tutorialAdvanceTo('strike_a2');
+          setMessage('a2、b5、d4 出现 3 只僵尸兵！先下手为强：用 c3 的马攻击 a2。', 'warn');
+          tutorialRefreshAfterAdvance();
+          return;
+        }
+        if (tutorialCanAct() && !(ui.mode === 'PLACE_PLANT' && ui.pendingKind === KIND.KNIGHT)) {
+          tutorialArmPlant(KIND.KNIGHT, [{ row: 3, col: 3 }]);
+          refreshPanel();
+          updateCursorGhost();
+        }
+        return;
+      }
+      if (step.id === 'strike_a2' && tutorialKindAt(KIND.KNIGHT, 2, 1)) {
+        tutorialAdvanceTo('ack_trample');
+        return;
+      }
+      if (step.id === 'knight_lv3' && state.species.level[KIND.KNIGHT] >= 3) {
+        tutorialAdvanceTo('chain_b4');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'chain_b4' && tutorialKindAt(KIND.KNIGHT, 4, 2)) {
+        tutorialAdvanceTo('chain_d3');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'chain_d3' && tutorialKindAt(KIND.KNIGHT, 3, 4)) {
+        tutorialAdvanceTo('knight_lv4');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'knight_lv4' && state.species.level[KIND.KNIGHT] >= 4) {
+        tutorialAdvanceTo('chain_f4');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'chain_f4' && tutorialKindAt(KIND.KNIGHT, 4, 6)) {
+        tutorialAdvanceTo('chain_g2');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'chain_g2' && tutorialKindAt(KIND.KNIGHT, 2, 7)) {
+        tutorialAdvanceTo('chain_h4');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+    }
+
+    function tutorialSync5(step) {
+      if (step.id === 'buy_gainer_plus' && state.ownedItems.GOLD_GAINER_PLUS >= 1) {
+        tutorialAdvanceTo('buy_greedy');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'buy_greedy' && state.ownedItems.GREEDY_EYE >= 1) {
+        tutorialAdvanceTo('place_scene');
+        tutorialSync5(tutorialStep());
+        tutorialPositionSoon();
+        return;
+      }
+      if (step.id === 'place_scene') {
+        if (!TUT.scenePlaced) {
+          TUT.scenePlaced = true;
+          ST.placeTrainingScene(state);
+          tutorialAdvanceTo('strike_queen');
+          setMessage('看棋盘：e8 出现了一只僵尸后（9 血），我方 e2 就位一辆满级车（攻 7 / 血 7）。用「先下手为强」让车攻击它！', 'warn');
+          tutorialRefreshAfterAdvance();
+        }
+        return;
+      }
+      if (step.id === 'buy_time_bomb' && state.chapterState && state.chapterState.timeBombArmed) {
+        tutorialAdvanceTo('second_strike');
+        tutorialRefreshAfterAdvance();
+        return;
+      }
+      if (step.id === 'last_wave') {
+        var n = PROG.countZombies(state.board);
+        if (n > 0) {
+          var extra = '（场上还剩 ' + n + ' 只僵尸）';
+          if (TUT.boxExtra !== extra) {
+            TUT.boxExtra = extra;
+            tutorialUpdateBox();
+          }
+        }
+        return;
+      }
+    }
+
+    // 攻击前的教程钩子：第 4 关连击第二步前生成 f4 / g2 / h4 的伏兵
+    function tutorialBeforeAttack(step) {
+      if (!step || !tutorialActive()) return;
+      if (state.level === 4 && step.id === 'chain_d3' && !TUT.group2Spawned) {
+        TUT.group2Spawned = true;
+        ST.spawnTrainingWave(state, D.TRAINING.waves.l4Group2);
+      }
+    }
+
+    // 攻击后的教程钩子：第 5 关第一击后模拟「时间暂停」，让玩家先买时空爆弹再补第二击
+    function tutorialAfterAttack(step, res) {
+      if (!step || !tutorialActive()) return false;
+      if (state.level === 5 && step.id === 'strike_queen') {
+        state.phase = PHASE.PLAYER_TURN;
+        state.playerActed = false;
+        state.result = null;
+        ui.locked = false;
+        tutorialAdvanceTo('buy_time_bomb');
+        setMessage('僵尸后还剩 2 血！通常这回合结束后它就会反击打死 e2 的车——训练官替你按下了「时间暂停」：僵尸暂停一回合，你可以连续行动两次。', 'warn');
+        refreshAll();
+        return true;
+      }
+      return false;
+    }
+
+    function tutorialFail(reason) {
+      if (!state) return;
+      TUT.active = false;
+      TUT.steps = null;
+      TUT.tipHandler = null;
+      TUT.retrySnapshot = null;
+      tutorialHideBox();
+      lastTapInfo = null;
+      if (ui) {
+        ui.locked = true;
+        ui.transitioning = true;
+        tutorialClearModes();
+        clearSelection();
+      }
+      refreshAll();
+      sfx('lose');
+      setMessage('训练失败：' + reason, 'error');
+      var wrap = UI.el('div', 'result-body');
+      wrap.appendChild(UI.el('p', 'result-sub', '训练失败：' + reason));
+      wrap.appendChild(UI.el('p', 'panel-sub', state.level === 1
+        ? '本关要求先选择【王】，再把王放到 e1。失败后必须重新开始本关。'
+        : '本关是脚本教学，失败后请从能量豆调整站位开始重做。'));
+      var row = UI.el('div', 'modal-actions');
+      var btn = UI.el('button', 'btn primary', '重新开始本关');
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        UI.closeModal();
+        restartTutorialLevel();
+      });
+      row.appendChild(btn);
+      wrap.appendChild(row);
+      UI.openModal(wrap, { title: '训练失败', dismissible: false, wide: true });
+    }
+
+    // 第 2 关攻击步骤失败：回滚到本步骤开始时的快照，只重来这一步
+    function tutorialAttackFail(step) {
+      if (!state || !TUT.retrySnapshot) return;
+      var reason = (step && step.failText) || '这一击没有按训练要求完成。';
+      actionToken += 1;
+      STORE.applySaveData(state, JSON.parse(JSON.stringify(TUT.retrySnapshot)));
+      lastTapInfo = null;
+      if (ui) {
+        ui.locked = true;
+        ui.transitioning = true;
+        tutorialClearModes();
+        clearSelection();
+      }
+      tutorialHideBox();
+      refreshAll();
+      sfx('lose');
+      setMessage('训练失败：' + reason, 'error');
+      var wrap = UI.el('div', 'result-body');
+      wrap.appendChild(UI.el('p', 'result-sub', '训练失败：' + reason));
+      wrap.appendChild(UI.el('p', 'panel-sub', (step && step.retryText) ||
+        '本关不用从头开始，重来这一步即可。'));
+      var row = UI.el('div', 'modal-actions');
+      var btn = UI.el('button', 'btn primary', '重来这一步');
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        UI.closeModal();
+        retryTutorialStep();
+      });
+      row.appendChild(btn);
+      wrap.appendChild(row);
+      UI.openModal(wrap, { title: '训练失败', dismissible: false, wide: true });
+    }
+
+    function retryTutorialStep() {
+      if (!state || !tutorialActive()) return;
+      actionToken += 1;
+      lastTapInfo = null;
+      if (ui) {
+        ui.locked = false;
+        ui.transitioning = false;
+      }
+      UI.closeModal();
+      tutorialApplyStep();
+      refreshAll();
+      setMessage('训练官：重来这一步，按浮窗提示操作。', 'info');
+      sfx('turn');
+    }
+
+    function restartTutorialLevel() {
+      if (!state || state.chapter !== 0) return;
+      startTrainingLevel(state.level === 2 ? 2 : 1);
+    }
+
+    function tutorialPlace(species, cell) {
+      if (!state || state.phase !== PHASE.PLACEMENT) return false;
+      if (B.getCell(state.board, cell.row, cell.col)) {
+        sfx('error');
+        setMessage('这一格已经有棋子了。', 'warn');
+        return false;
+      }
+      if (species === KIND.KING) {
+        ST.placeKing(state, cell.row, cell.col);
+        var spawned = ST.spawnTrainingZombies(state);
+        sfx('plant');
+        setMessage('王已就位 e1，' + spawned.length + ' 只僵尸从上方出现。', 'success');
+      } else {
+        B.setCell(state.board, cell.row, cell.col, B.createPiece({
+          kind: species,
+          row: cell.row,
+          col: cell.col,
+          chapter: 1
+        }));
+        sfx('plant');
+        setMessage('【' + UI.kindLabel(species) + '】已放到 ' + tutorialCellName(cell) + '。', 'success');
+      }
+      pushFx({ type: 'ring', row: cell.row, col: cell.col, color: '#8fd14f' });
+      if (TUT.index + 1 < TUT.steps.length) tutorialSetIndex(TUT.index + 1);
+      refreshAll();
+      return true;
+    }
+
+    function tutorialSpeciesTap(kind) {
+      var step = tutorialStep();
+      if (!step) return;
+      if (state.level === 2) {
+        tutorialSpeciesTap2(kind, step);
+        return;
+      }
+      if (state.level >= 3) {
+        tutorialSpeciesTapAdv(kind, step);
+        return;
+      }
+      if (step.mode === 'select') {
+        if (kind === step.species) {
+          sfx('click');
+          if (TUT.index + 1 < TUT.steps.length) tutorialSetIndex(TUT.index + 1);
+          var next = tutorialStep();
+          if (next && next.mode === 'place') {
+            setMessage('训练官：把【' + UI.kindLabel(kind) + '】放到 ' + tutorialCellName(next.cell) + '。', 'info');
+          }
+          refreshAll();
+          return;
+        }
+        if (step.id === 'select_king') {
+          tutorialFail('第一步必须先选择【王】。');
+          return;
+        }
+        sfx('error');
+        setMessage('训练官：请先点击【' + UI.kindLabel(step.species) + '】。', 'warn');
+        return;
+      }
+      if (step.mode === 'place') {
+        setMessage('训练官：请在 ' + tutorialCellName(step.cell) + ' 放置【' +
+          UI.kindLabel(step.species) + '】。', 'info');
+        return;
+      }
+      setMessage('训练官：现在请按浮窗提示操作。', 'info');
+    }
+
+    function tutorialSpeciesTap2(kind, step) {
+      if (step.mode === 'potion') {
+        if (kind !== step.species) {
+          sfx('error');
+          setMessage('训练官：这一瓶药水请给【' + UI.kindLabel(step.species) + '】。', 'warn');
+          return;
+        }
+        if (ui.mode !== 'POTION_KIND') {
+          sfx('error');
+          setMessage('训练官：先点道具栏里的【药水】，再点【' +
+            UI.kindLabel(step.species) + '】的兵种卡。', 'warn');
+          return;
+        }
+        applyPotionTo(kind);
+        return;
+      }
+      if (step.mode === 'layout') {
+        setMessage('训练官：请在棋盘上把【' + UI.kindLabel(step.species) + '】移到 ' +
+          tutorialCellName(step.cell) + '。', 'info');
+        return;
+      }
+      if (step.mode === 'shovel') {
+        setMessage('训练官：先点道具栏的【铲子】，再点 ' + tutorialCellName(step.cell) +
+          ' 的【' + UI.kindLabel(step.species) + '】。', 'info');
+        return;
+      }
+      setMessage('训练官：现在请按浮窗提示操作。', 'info');
+    }
+
+    // 第 3-5 关兵种卡点击：购买升级能量（第 4 关）/ 药水满级或点卡买能量（第 3 关）/ 装填种植
+    function tutorialSpeciesTapAdv(kind, step) {
+      var label = UI.kindLabel(kind);
+      function sayErr(msg) { sfx('error'); setMessage(msg, 'warn'); }
+      if (step.mode === 'energy' || step.mode === 'upgrade') {
+        if (step.mode === 'upgrade' && ui.mode === 'POTION_KIND') {
+          if (kind !== step.species) {
+            sayErr('训练官：这一瓶药水请给【' + UI.kindLabel(step.species) + '】。');
+            return;
+          }
+          applyPotionTo(kind);
+          return;
+        }
+        if (kind !== step.species) {
+          sayErr('训练官：本步骤请点击【' + UI.kindLabel(step.species) + '】的兵种卡。');
+          return;
+        }
+        var cfg = specOf(kind);
+        var lv = state.species.level[kind];
+        var max = cfg.maxLevel;
+        if (lv >= max) {
+          sayErr('【' + label + '】已经是满级了。');
+          return;
+        }
+        if (ui.energyConfirmKind !== kind) {
+          ui.energyConfirmKind = kind;
+          ui.mode = 'IDLE';
+          ui.pendingKind = null;
+          ui.placeHints = [];
+          clearSelection();
+          sfx('click');
+          TUT.energyClicks += 1;
+          var need = cfg.upgradeEnergy[lv - 1];
+          var left = Math.max(0, need - state.species.energy[kind]);
+          setMessage('再点【' + label + '】开始花金币购买升级能量（每点 1 下 100 金 = 1 能量，升到 Lv' + (lv + 1) + ' 还差 ' + left + ' 点）。', 'info');
+          if (tutorialStep() === step) TUT.boxExtra = '（已点击 ' + TUT.energyClicks + ' 次）';
+          refreshAll();
+          if (tutorialStep() === step) tutorialUpdateBox();
+          return;
+        }
+        var price;
+        var leveled = false;
+        try {
+          price = U.buyEnergy(state.species, state, kind);
+          sfx('buy');
+          var newLv = state.species.level[kind];
+          leveled = newLv > lv;
+          if (newLv >= max) ui.energyConfirmKind = null;
+          setMessage('获得 1 能量：' + label + (leveled ? '（升到 Lv' + newLv + '！）' : '') + '（-' + price + ' 金币）', 'success');
+        } catch (err) {
+          sfx('error');
+          setMessage(UI.reasonText(err), 'error');
+        }
+        TUT.energyClicks += 1;
+        if (tutorialStep() === step) TUT.boxExtra = '（已点击 ' + TUT.energyClicks + ' 次）';
+        refreshAll();
+        if (tutorialStep() === step) tutorialUpdateBox();
+        return;
+      }
+      if (step.mode === 'plant' || step.mode === 'place_piece') {
+        if (kind !== step.species) {
+          sayErr('训练官：本步骤请种【' + UI.kindLabel(step.species) + '】。');
+          return;
+        }
+        if (state.phase === PHASE.PLAYER_TURN && state.playerActed) {
+          setMessage('本回合已经行动过了。', 'info');
+          return;
+        }
+        var cells = step.cells
+          ? step.cells.filter(function (c) { return !B.getCell(state.board, c.row, c.col); })
+          : [step.cell];
+        if (!cells.length) return;
+        ui.energyConfirmKind = null;
+        ui.mode = 'PLACE_PLANT';
+        ui.pendingKind = kind;
+        ui.placeHints = cells;
+        clearSelection();
+        sfx('click');
+        setMessage('【' + label + '】已装填：点击绿格种植（' + cells.map(tutorialCellName).join(' / ') + '，每个 ' + specOf(kind).cost + ' 金）。', 'info');
+        refreshAll();
+        return;
+      }
+      setMessage('训练官：现在请按浮窗提示操作。', 'info');
+    }
+
+    function tutorialAttackAllowed(attacker, targets) {
+      var step = tutorialStep();
+      if (state.level === 2) {
+        if (!step || step.mode !== 'attack' || !targets || !targets.length) return false;
+        return targets.every(function (t) { return tutorialIsTarget(t, step); });
+      }
+      if (state.level === 3) {
+        if (!step || step.mode !== 'march' || !targets || targets.length !== 1) return false;
+        return !!attacker && attacker.owner === D.OWNER.PLANT && attacker.kind === KIND.PAWN;
+      }
+      if (state.level >= 4) {
+        if (!step || (step.mode !== 'strike' && step.mode !== 'chain') || !targets || targets.length !== 1) return false;
+        if (!attacker || attacker.owner !== D.OWNER.PLANT || attacker.kind !== step.attackerKind) return false;
+        return targets[0].row === step.cell.row && targets[0].col === step.cell.col;
+      }
+      if (!step || !step.cell || !targets || targets.length !== 1) return false;
+      if (targets[0].row !== step.cell.row || targets[0].col !== step.cell.col) return false;
+      if (step.mode === 'drag') {
+        return !!attacker && attacker.kind === step.fromKind &&
+          attacker.row === step.from.row && attacker.col === step.from.col;
+      }
+      return step.mode === 'dblclick' || step.mode === 'any';
+    }
+
+    function tutorialBlockedAttack() {
+      var step = tutorialStep();
+      if (!step) return;
+      sfx('error');
+      if (state.level === 2 && step.mode === 'attack' && step.cells) {
+        setMessage('训练官：按住【' + UI.kindLabel(step.attackerKind) + '】拖到 ' +
+          step.cells.map(tutorialCellName).join(' / ') + ' 的僵尸上。', 'warn');
+        return;
+      }
+      if (state.level === 3 && step.mode === 'march') {
+        setMessage('训练官：本关只能操控己方【兵】：点兵再点红格僵尸，或把兵拖到僵尸上。', 'warn');
+        return;
+      }
+      if (state.level >= 4 && (step.mode === 'strike' || step.mode === 'chain')) {
+        setMessage('训练官：现在只能用【' + UI.kindLabel(step.attackerKind) + '】攻击 ' +
+          tutorialCellName(step.cell) + ' 的僵尸。', 'warn');
+        return;
+      }
+      if (step.mode === 'drag') {
+        setMessage('训练官：本关请拖动【车】到 ' + tutorialCellName(step.cell) + ' 的僵尸上。', 'warn');
+        return;
+      }
+      setMessage('训练官：现在只能攻击 ' + tutorialCellName(step.cell) + ' 的僵尸。', 'warn');
+    }
+
+    function tutorialHandleTap(sq, dbl) {
+      var step = tutorialStep();
+      if (!step) return true;
+      if (state.level === 2) {
+        tutorialHandleTap2(sq, dbl, step);
+        return true;
+      }
+      if (state.level >= 3) {
+        tutorialHandleTapAdv(sq, dbl, step);
+        return true;
+      }
+      var cell = B.getCell(state.board, sq.row, sq.col);
+      if (step.mode === 'select') {
+        setMessage('训练官：先在兵种栏点击【' + UI.kindLabel(step.species) + '】。', 'info');
+        return true;
+      }
+      if (step.mode === 'place') {
+        if (tutorialIsTarget(sq, step)) {
+          tutorialPlace(step.species, step.cell);
+          return true;
+        }
+        if (step.species === KIND.KING) {
+          tutorialFail('王必须放到 e1。');
+          return true;
+        }
+        sfx('error');
+        setMessage('训练官：请把【' + UI.kindLabel(step.species) + '】放到 ' +
+          tutorialCellName(step.cell) + '。', 'warn');
+        return true;
+      }
+      if (step.mode === 'drag') {
+        setMessage('训练官：按住【车】拖到 ' + tutorialCellName(step.cell) + ' 的僵尸上松开。', 'info');
+        return true;
+      }
+      if (step.mode === 'dblclick') {
+        if (dbl && tutorialIsTarget(sq, step)) {
+          if (state.phase !== PHASE.PLAYER_TURN) {
+            setMessage('等僵尸行动结束再攻击。', 'info');
+            return true;
+          }
+          tryAutoAttackZombie(sq);
+          return true;
+        }
+        if (dbl) sfx('error');
+        setMessage('训练官：双击 ' + tutorialCellName(step.cell) + ' 的僵尸。', 'info');
+        return true;
+      }
+      if (step.mode === 'any') {
+        var target = { row: step.cell.row, col: step.cell.col };
+        if (dbl && tutorialIsTarget(sq, step)) {
+          if (ui.selected) {
+            var pickedAtk = B.getCell(state.board, ui.selected.row, ui.selected.col);
+            if (pickedAtk) {
+              fireAttack(pickedAtk, [target]);
+              return true;
+            }
+          }
+          if (tryAutoAttackZombie(sq)) return true;
+        }
+        if (tutorialIsTarget(sq, step)) {
+          if (ui.selected) {
+            var atk = B.getCell(state.board, ui.selected.row, ui.selected.col);
+            if (atk) {
+              fireAttack(atk, [target]);
+              return true;
+            }
+          }
+          setMessage('训练官：双击僵尸，或先点击能打到它的植物再点它。', 'info');
+          return true;
+        }
+        if (cell && cell.owner === D.OWNER.PLANT) {
+          if (cell.kind === KIND.KING) {
+            setMessage('王不能攻击。', 'info');
+            return true;
+          }
+          var reach = R.playerAttackTargets(cell, state.board,
+            state.species.level[cell.kind], chapterOf());
+          if (!inList(reach, target)) {
+            sfx('error');
+            setMessage('这个植物打不到 ' + tutorialCellName(target) + ' 的僵尸。', 'warn');
+            return true;
+          }
+          ui.mode = 'IDLE';
+          ui.selected = { row: cell.row, col: cell.col };
+          ui.picked = [];
+          ui.attackTargets = [target];
+          ui.moveHints = [];
+          sfx('click2');
+          setMessage('已选中【' + UI.kindLabel(cell.kind) + '】：点 ' +
+            tutorialCellName(target) + ' 或双击僵尸开火。', 'info');
+          refreshAll();
+          return true;
+        }
+        if (ui.selected) clearSelection();
+        setMessage('训练官：选中能打到 ' + tutorialCellName(target) + ' 的植物，或双击僵尸。', 'info');
+        return true;
+      }
+      if (step.mode === 'wait') {
+        setMessage('僵尸行动中……', 'info');
+        return true;
+      }
+      if (step.mode === 'tip') {
+        setMessage('点训练官文字框里的「完成训练」。', 'info');
+        return true;
+      }
+      return true;
+    }
+
+    function tutorialHandleTap2(sq, dbl, step) {
+      var cell = B.getCell(state.board, sq.row, sq.col);
+      if (step.mode === 'bean') {
+        setMessage('训练官：按住能量豆，拖到棋盘任意格上松开。', 'info');
+        return;
+      }
+      if (step.mode === 'layout') {
+        if (ui.layoutPick) {
+          if (tutorialIsTarget(sq, step)) {
+            handleCellClick(sq);
+            return;
+          }
+          if (sq.row === step.from.row && sq.col === step.from.col) {
+            handleCellClick(sq);
+            return;
+          }
+          sfx('error');
+          setMessage('训练官：请把【' + UI.kindLabel(step.species) + '】移到 ' +
+            tutorialCellName(step.cell) + '。', 'warn');
+          return;
+        }
+        if (cell && cell.owner === D.OWNER.PLANT && cell.kind === step.species &&
+            sq.row === step.from.row && sq.col === step.from.col) {
+          handleCellClick(sq);
+          return;
+        }
+        sfx('error');
+        setMessage('训练官：先点 ' + tutorialCellName(step.from) + ' 的【' +
+          UI.kindLabel(step.species) + '】，再点 ' + tutorialCellName(step.cell) + '。', 'warn');
+        return;
+      }
+      if (step.mode === 'shovel') {
+        if (sq.row === step.cell.row && sq.col === step.cell.col) {
+          if (ui.mode === 'SHOVEL') tryShovel(sq);
+          else {
+            sfx('error');
+            setMessage('训练官：先点道具栏的【铲子】，再点这株植物。', 'warn');
+          }
+          return;
+        }
+        sfx('error');
+        setMessage('训练官：本课请铲除 ' + tutorialCellName(step.cell) + ' 的【' +
+          UI.kindLabel(step.species) + '】。', 'warn');
+        return;
+      }
+      if (step.mode === 'potion') {
+        sfx('error');
+        setMessage('训练官：先点道具栏的【药水】，再点【' +
+          UI.kindLabel(step.species) + '】的兵种卡。', 'warn');
+        return;
+      }
+      if (step.mode === 'attack') {
+        if (tutorialIsTarget(sq, step)) {
+          if (dbl) {
+            tryAutoAttackZombie(sq);
+            return;
+          }
+          if (ui.selected) {
+            handleCellClick(sq);
+            return;
+          }
+          setMessage('训练官：按住【' + UI.kindLabel(step.attackerKind) +
+            '】拖到目标兵身上（也可以先点它再点目标）。', 'info');
+          return;
+        }
+        if (cell && cell.owner === D.OWNER.PLANT) {
+          handleCellClick(sq);
+          return;
+        }
+        sfx('error');
+        setMessage('训练官：请攻击 ' + step.cells.map(tutorialCellName).join(' / ') + ' 的僵尸。', 'warn');
+        return;
+      }
+      if (step.mode === 'start') {
+        setMessage('训练官：点「开战」让僵尸先行动一步。', 'info');
+        return;
+      }
+      if (step.mode === 'wait') {
+        setMessage('僵尸行动中……', 'info');
+        return;
+      }
+      if (step.mode === 'tip') {
+        setMessage('点训练官文字框里的「完成训练」。', 'info');
+      }
+    }
+
+    // 第 3-5 关棋盘点击：按当前步骤只放行教学允许的操作
+    function tutorialHandleTapAdv(sq, dbl, step) {
+      var cell = B.getCell(state.board, sq.row, sq.col);
+      var pendingY = ui.mode === 'CART' || ui.mode === 'SHOVEL';
+      if (pendingY) {
+        handleCellClick(sq);
+        return;
+      }
+      if (step.mode === 'march') {
+        if (ui.mode === 'PROMOTION_PICK') {
+          handleCellClick(sq);
+          return;
+        }
+        if (state.phase !== PHASE.PLAYER_TURN || state.playerActed) {
+          setMessage(state.phase === PHASE.ZOMBIE_TURN ? '僵尸行动中……' : '本回合已经行动过了。', 'info');
+          return;
+        }
+        if (dbl) {
+          if (cell && cell.owner === D.OWNER.ZOMBIE) {
+            tutorialPawnAutoAttack(sq);
+            return;
+          }
+          setMessage('训练官：双击僵尸，会自动选一个能打它的【兵】开火。', 'info');
+          return;
+        }
+        if (cell && cell.owner === D.OWNER.PLANT && cell.kind !== KIND.PAWN) {
+          sfx('error');
+          setMessage('训练官：本关只能操控己方【兵】：点兵再点蓝点前进、点红格僵尸攻击。', 'warn');
+          return;
+        }
+        if (ui.selected && cell && cell.owner === D.OWNER.ZOMBIE && inList(ui.attackTargets, sq)) {
+          var pawnAtk = B.getCell(state.board, ui.selected.row, ui.selected.col);
+          if (pawnAtk) {
+            fireAttack(pawnAtk, [{ row: sq.row, col: sq.col }]);
+            return;
+          }
+        }
+        handlePlayerClick(sq, cell);
+        return;
+      }
+      if (step.mode === 'promote') {
+        handleCellClick(sq);
+        return;
+      }
+      if (step.mode === 'strike' || step.mode === 'chain') {
+        var who = UI.kindLabel(step.attackerKind);
+        var where = tutorialCellName(step.cell);
+        if (state.phase !== PHASE.PLAYER_TURN || state.playerActed) {
+          setMessage(state.phase === PHASE.ZOMBIE_TURN ? '僵尸行动中……' : '本回合已经行动过了。', 'info');
+          return;
+        }
+        if (dbl && tutorialIsTarget(sq, step)) {
+          tryAutoAttackZombie(sq);
+          return;
+        }
+        if (cell && cell.owner === D.OWNER.PLANT) {
+          if (cell.kind === step.attackerKind) {
+            handlePlayerClick(sq, cell);
+          } else {
+            sfx('error');
+            setMessage('训练官：请用【' + who + '】攻击 ' + where + ' 的僵尸。', 'warn');
+          }
+          return;
+        }
+        if (tutorialIsTarget(sq, step)) {
+          if (ui.selected) {
+            handlePlayerClick(sq, cell);
+          } else {
+            setMessage('训练官：先点己方【' + who + '】，再点 ' + where + ' 的僵尸（或直接双击目标）。', 'info');
+          }
+          return;
+        }
+        if (ui.selected) {
+          clearSelection();
+          refreshAll();
+        }
+        sfx('error');
+        setMessage('训练官：现在只能用【' + who + '】攻击 ' + where + ' 的僵尸。', 'warn');
+        return;
+      }
+      if (step.mode === 'plant' || step.mode === 'place_piece') {
+        if (tutorialIsTarget(sq, step) && !cell) {
+          handleCellClick(sq);
+          return;
+        }
+        sfx('error');
+        setMessage('训练官：请把【' + UI.kindLabel(step.species) + '】放到 ' +
+          (step.cells ? step.cells.map(tutorialCellName).join(' / ') : tutorialCellName(step.cell)) + '。', 'warn');
+        return;
+      }
+      if (step.mode === 'shovel') {
+        if (sq.row === step.cell.row && sq.col === step.cell.col) {
+          if (ui.mode === 'SHOVEL') tryShovel(sq);
+          else {
+            sfx('error');
+            setMessage('训练官：先点道具栏的【铲子】，再点这株植物。', 'warn');
+          }
+          return;
+        }
+        sfx('error');
+        setMessage('训练官：本课请铲除 ' + tutorialCellName(step.cell) + ' 的【' +
+          UI.kindLabel(step.species) + '】。', 'warn');
+        return;
+      }
+      if (step.mode === 'ack' || step.mode === 'tip') {
+        setMessage('训练官：点文字框里的「' + (step.button || (step.mode === 'ack' ? '继续' : '完成训练')) + '」。', 'info');
+        return;
+      }
+      if (step.mode === 'upgrade' && ui.mode === 'POTION_KIND') {
+        setMessage('训练官：点击【' + UI.kindLabel(step.species) + '】的兵种卡使用药水，或直接点兵种卡买能量。', 'info');
+        return;
+      }
+      if (step.mode === 'energy' || step.mode === 'upgrade') {
+        setMessage('训练官：请在兵种栏点击【' + UI.kindLabel(step.species) + '】的兵种卡。', 'info');
+        return;
+      }
+      setMessage('训练官：现在请按浮窗提示操作。', 'info');
+    }
+
+    // 第 3 关双击自动攻击：只用己方兵开火
+    function tutorialPawnAutoAttack(sq) {
+      if (!state || state.phase !== PHASE.PLAYER_TURN || state.playerActed || ui.locked || ui.transitioning) return;
+      var target = { row: sq.row, col: sq.col };
+      var victim = B.getCell(state.board, sq.row, sq.col);
+      if (!victim || victim.owner !== D.OWNER.ZOMBIE) return;
+      var best = null;
+      var bestScore = -1;
+      var chapter = chapterOf();
+      B.listPieces(state.board).forEach(function (p) {
+        if (p.owner !== D.OWNER.PLANT || p.kind !== KIND.PAWN) return;
+        var reach = R.playerAttackTargets(p, state.board, state.species.level[p.kind], chapter);
+        if (!inList(reach, target)) return;
+        var dmg = C.plantAttackAt(p.kind, state.species.level[p.kind], chapter);
+        if (dmg > bestScore) { best = p; bestScore = dmg; }
+      });
+      if (!best) {
+        sfx('error');
+        setMessage('训练官：现在没有己方【兵】能打到 ' + tutorialCellName(target) + '。', 'warn');
+        return;
+      }
+      clearSelection();
+      fireAttack(best, [target]);
+    }
+
+    function tutorialCompleteLesson() {
+      if (!state || state.chapter !== 0 || !TUT.active) return;
+      var level = state.level;
+      if (level < 1 || level > D.TRAINING.days) return;
+      if (state.phase !== PHASE.WON) {
+        if (level < 3) return;
+        state.phase = PHASE.WON;
+        state.result = 'WAVE_CLEARED';
+      }
+      var lesson = D.trainingLevel(level);
+      TUT.active = false;
+      TUT.steps = null;
+      TUT.tipHandler = null;
+      TUT.tipPending = null;
+      TUT.retrySnapshot = null;
+      tutorialHideBox();
+      saveToBoundSlot();
+      ui.transitioning = true;
+      ui.locked = true;
+      setMessage('训练 ' + level + '/5 完成：' + lesson.title + '！', 'success');
+      refreshAll();
+      openTrainingLessonModal(lesson);
+    }
+
     function clearSelection() {
       if (!ui) return;
       ui.selected = null;
@@ -195,6 +2120,7 @@
       if (!state || !ui || ui.locked || ui.transitioning) return false;
       if (replay.isActive()) return false;
       if (ui.mode === 'PROMOTION_PICK') return false;
+      if (tutorialActive()) return tutorialShopAllowed();
       if (!R.findKing(state.board)) return false;
       return state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN;
     }
@@ -342,11 +2268,13 @@
       renderer.resize();
       if (!rafId) rafId = global.requestAnimationFrame(frame);
       updateSoundBtn();
+      if (tutorialActive()) tutorialShowBox(tutorialStep());
     }
 
     function hide() {
       if (screen) screen.classList.remove('active');
       screen && screen.classList.remove('ch2');
+      tutorialHideBox();
       if (rafId) {
         global.cancelAnimationFrame(rafId);
         rafId = 0;
@@ -371,12 +2299,13 @@
     }
 
     function recordCurrentLevelStart() {
-      if (!state) return;
+      if (!state || !runSlot) return;
       runLevelStarts = STORE.recordLevelStart(runLevelStarts, state);
     }
 
     function autoSaveIfPossible() {
       if (!state || !ui) return;
+      if (tutorialActive()) return;
       if (state.phase !== PHASE.PLACEMENT && state.phase !== PHASE.PLAYER_TURN) return;
       if (!R.findKing(state.board)) return;
       saveToBoundSlot();
@@ -384,6 +2313,7 @@
 
     function maybeSaveOnExit() {
       if (!state || !ui) return;
+      if (tutorialActive()) return;
       if (!R.findKing(state.board)) return;
       // 只在布阵期落盘：波中残局可能是必败态，写入会覆盖可用的开波存档
       if (state.phase === PHASE.PLACEMENT) {
@@ -392,11 +2322,47 @@
     }
 
     // —— 开始 / 恢复 ——
-    function startNewRun(chapter, slot) {
+    // 训练场：选关直入（不读写存档槽），按「刚进关」条目重建局面
+    function startTrainingLevel(level) {
+      var n = Math.floor(Number(level));
+      if (!(n >= 1 && n <= D.TRAINING.days)) n = 1;
       actionToken += 1;
+      tutorialStop();
       meta = STORE.loadMeta();
-      state = ST.createGameState({ chapter: chapter || 1, level: 1 });
-      runSlot = { chapter: chapter || 1, slot: slot || 1 };
+      if (!state || state.chapter !== 0) {
+        state = ST.createGameState({ chapter: 0, level: 1 });
+      }
+      runSlot = null;
+      runLevelStarts = {};
+      ST.applyTrainingEntry(state, n);
+      if (n >= 4) ST.clearTrainingPlants(state);
+      resetUi();
+      applyChapterTheme();
+      UI.closeModal();
+      var lesson = D.trainingLevel(n);
+      setMessage('训练场 · 第 ' + n + '/' + D.TRAINING.days + ' 关「' + lesson.title + '」：' + lesson.hint, 'info');
+      if (audio && audio.startBgm) audio.startBgm(0);
+      var story = D.STORY && D.STORY[0];
+      if (n === 1 && story && story.opening) {
+        refreshAll();
+        openStoryModal(story.opening, '开始训练', tutorialStart);
+        return;
+      }
+      tutorialStart();
+      sfx('turn');
+    }
+
+    function startNewRun(chapter, slot) {
+      var chapterId = chapter === 0 ? 0 : (chapter || 1);
+      if (chapterId === 0) {
+        startTrainingLevel(1);
+        return;
+      }
+      actionToken += 1;
+      tutorialStop();
+      meta = STORE.loadMeta();
+      state = ST.createGameState({ chapter: chapterId, level: 1 });
+      runSlot = { chapter: chapterId, slot: slot || 1 };
       runLevelStarts = {};
       recordCurrentLevelStart();
       resetUi();
@@ -428,19 +2394,24 @@
       });
       row.appendChild(btn);
       wrap.appendChild(row);
-      var ch = D.CHAPTERS[(chapterOf() || 1) - 1];
       UI.openModal(wrap, {
-        title: ch ? ch.name + ' · ' + ch.theme : '剧情',
+        title: chapterTitle(),
         dismissible: false,
         wide: true
       });
     }
 
     function resume(data, chapter, slot) {
+      var chapterId = chapter === 0 ? 0 : (chapter || 1);
+      if (chapterId === 0) {
+        startTrainingLevel(data && data.level ? data.level : 1);
+        return;
+      }
       actionToken += 1;
-      state = ST.createGameState({ chapter: chapter || 1, level: 1 });
+      tutorialStop();
+      state = ST.createGameState({ chapter: chapterId, level: 1 });
       STORE.applySaveData(state, data);
-      runSlot = { chapter: chapter || state.chapter || 1, slot: slot || 1 };
+      runSlot = { chapter: chapterId, slot: slot || 1 };
       runLevelStarts = JSON.parse(JSON.stringify(data.levelStarts || {}));
       resetUi();
       ui.debugUsed = !!data.debugUsed;
@@ -452,7 +2423,13 @@
     }
 
     function resetRun() {
+      if (!state) return;
+      if (isTraining()) {
+        startTrainingLevel(1);
+        return;
+      }
       actionToken += 1;
+      tutorialStop();
       ST.resetGameState(state);
       runLevelStarts = {};
       recordCurrentLevelStart();
@@ -470,8 +2447,16 @@
       var king = R.findKing(state.board);
       if (state.result === 'LOST' || state.phase === PHASE.LOST) {
         ui.locked = true;
-        setMessage('王被击倒……第 ' + state.level + ' 天失守。', 'error');
+        setMessage(isTraining()
+          ? '王被击倒……训练第 ' + state.level + ' 关失守。'
+          : '王被击倒……第 ' + state.level + ' 天失守。', 'error');
         showResult();
+        return;
+      }
+      if (isTraining() && (state.result === 'WON' || state.phase === PHASE.WON)) {
+        ui.locked = true;
+        if (state.level >= D.TRAINING.days) showTrainingResult();
+        else handleWaveCleared();
         return;
       }
       if (state.result === 'WON' || (state.phase === PHASE.WON && state.result === 'WON')) {
@@ -519,6 +2504,7 @@
       refreshItems();
       refreshPanel();
       updateCursorGhost();
+      tutorialSync();
     }
 
     // 可被任一植物打到的僵尸（渲染脚下橙圈 / 双击自动攻击用；先手阶段也提示）
@@ -547,6 +2533,30 @@
           }
         });
       });
+      if (tutorialActive()) {
+        var tStep = tutorialStep();
+        if (!tStep) return [];
+        if (state.level === 2) {
+          if (tStep.mode !== 'attack' || !tStep.cells) return [];
+          return tStep.cells.filter(function (cell) {
+            var zc = B.getCell(state.board, cell.row, cell.col);
+            return !!zc && zc.owner === D.OWNER.ZOMBIE;
+          });
+        }
+        if (state.level === 3) {
+          if (tStep.mode !== 'march') return [];
+          return out;
+        }
+        if (state.level >= 4) {
+          if (tStep.mode !== 'strike' && tStep.mode !== 'chain') return [];
+          var tc4 = B.getCell(state.board, tStep.cell.row, tStep.cell.col);
+          return tc4 && tc4.owner === D.OWNER.ZOMBIE ? [{ row: tStep.cell.row, col: tStep.cell.col }] : [];
+        }
+        if (!tStep.cell) return [];
+        if (tStep.mode !== 'drag' && tStep.mode !== 'dblclick' && tStep.mode !== 'any') return [];
+        var tc = B.getCell(state.board, tStep.cell.row, tStep.cell.col);
+        return tc && tc.owner === D.OWNER.ZOMBIE ? [{ row: tStep.cell.row, col: tStep.cell.col }] : [];
+      }
       return out;
     }
 
@@ -560,7 +2570,7 @@
         return node;
       }
       hudEl.appendChild(chip('金币', goldDisplay ? goldDisplay.value : state.gold, 'gold'));
-      hudEl.appendChild(chip('天', state.level + '/' + D.totalLevels(chapterOf())));
+      hudEl.appendChild(chip(isTraining() ? '训练' : '天', state.level + '/' + D.totalLevels(state.chapter)));
       hudEl.appendChild(chip('僵尸', PROG.countZombies(state.board)));
       if (chapterOf() === 2 && state.level === 20) {
         var boss = BOSS.findBoss(state.board);
@@ -582,9 +2592,16 @@
       if (!speciesBar) return;
       UI.clear(speciesBar);
       var chapter = chapterOf();
+      var tutStep = tutorialActive() ? tutorialStep() : null;
       SPECIES_ORDER.forEach(function (kind) {
         var tile = UI.el('div', 'species-tile');
         tile.dataset.kind = kind;
+        if (tutStep && tutStep.species === kind &&
+            (tutStep.mode === 'select' || tutStep.mode === 'energy' || tutStep.mode === 'upgrade' ||
+              tutStep.mode === 'plant' || tutStep.mode === 'place_piece' || tutStep.mode === 'potion' ||
+              tutStep.mode === 'bean')) {
+          tile.classList.add('tutorial-target');
+        }
         var kingOnBoard = !!R.findKing(state.board);
         if (kind === KIND.KING && chapter !== 2) {
           tile.classList.add('king');
@@ -629,7 +2646,7 @@
           tile.appendChild(UI.el('div', 'st-energy' + (confirming ? ' confirm' : ''),
             confirming
               ? '＋能量 ' + U.energyPrice(kind, lv) + '金？点我'
-              : '能量' + state.species.energy[kind] + '/' + need + ' · 买' + U.energyPrice(kind, lv) + '金'));
+              : '能量' + state.species.energy[kind] + '/' + need + ' · 价格' + cfg.cost + '金'));
         } else {
           tile.appendChild(UI.el('div', 'st-energy max',
             '满级' + (canMoveAtMaxLevel(kind, lv) ? ' · 可移动' : '')));
@@ -642,6 +2659,10 @@
     function onSpeciesTap(kind) {
       if (!state || !ui) return;
       if (ui.locked || ui.transitioning || replay.isActive() || UI.isModalOpen()) return;
+      if (tutorialActive()) {
+        tutorialSpeciesTap(kind);
+        return;
+      }
       if (kind === KIND.KING && chapterOf() !== 2) {
         if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) {
           putDownHeldPlant();
@@ -696,6 +2717,18 @@
     }
 
     function applyPotionTo(kind) {
+      if (tutorialActive()) {
+        var tStep = tutorialStep();
+        var potionOk = !!tStep && tStep.species === kind &&
+          ((state.level === 2 && tStep.mode === 'potion') ||
+            (state.level >= 3 && tStep.mode === 'upgrade'));
+        if (!potionOk) {
+          sfx('error');
+          setMessage('训练官：现在请按浮窗提示使用药水。', 'warn');
+          refreshAll();
+          return;
+        }
+      }
       if (kind === KIND.KING && chapterOf() !== 2) {
         sfx('error');
         setMessage('王不能使用药水。', 'warn');
@@ -738,6 +2771,18 @@
       if (!beanSlot) return;
       UI.clear(beanSlot);
       if (!state) { beanSlot.classList.add('hidden'); return; }
+      var tutorialBean = false;
+      if (isTraining() && tutorialActive()) {
+        var tStep = tutorialStep();
+        if (state.level === 1) {
+          tutorialBean = !!tStep && tStep.id === 'first_strike';
+        } else if (state.level === 2) {
+          tutorialBean = true;
+        } else if (state.level === 3) {
+          tutorialBean = !!tStep && tStep.id === 'bean_queen';
+        }
+      }
+      if (isTraining() && !tutorialBean) { beanSlot.classList.add('hidden'); return; }
       var king = R.findKing(state.board);
       var inPlacement = state.phase === PHASE.PLACEMENT && !!king;
       var showBean = inPlacement && state.preChoice === null;
@@ -750,7 +2795,7 @@
         beanSlot.appendChild(UI.el('div', 'bean-hint',
           '能量豆：拖到兵种卡 = 升级能量 · 拖到棋盘 = 调整站位。不用豆、点植物或双击可攻击的僵尸开打 = 先下手为强'));
       } else if (showGo) {
-        var go = UI.el('button', 'btn primary bean-go', '开战 · 第 ' + state.level + ' 天');
+        var go = UI.el('button', 'btn primary bean-go', '开战 · 第 ' + state.level + ' ' + levelUnit());
         go.type = 'button';
         go.addEventListener('click', startWaveFromLayout);
         beanSlot.appendChild(go);
@@ -760,6 +2805,15 @@
 
     function startWaveFromLayout() {
       if (!state) return;
+      if (tutorialActive() && state.level === 2) {
+        var step = tutorialStep();
+        if (!step || step.id !== 'start_war') {
+          sfx('error');
+          setMessage('训练官：先按提示完成站位、铲除与药水升级，再点「开战」。', 'warn');
+          return;
+        }
+        tutorialAdvanceTo('wait_1');
+      }
       try {
         ui.layoutPick = null;
         PROG.startWave(state);
@@ -773,6 +2827,38 @@
 
     function beanToSpecies(kind) {
       if (!state) return;
+      if (tutorialActive()) {
+        if (state.level === 3) {
+          var bStep = tutorialStep();
+          if (!bStep || bStep.id !== 'bean_queen') {
+            setMessage('训练官：能量豆已经用过了，请按浮窗继续。', 'info');
+            return;
+          }
+          if (kind !== KIND.QUEEN) {
+            sfx('error');
+            setMessage('训练官：请把能量豆拖到【后】的兵种卡上。', 'warn');
+            return;
+          }
+          try {
+            PROG.applyPreChoice(state, PRE.UPGRADE, kind);
+            ui.energyConfirmKind = null;
+            ui.mode = 'IDLE';
+            clearSelection();
+            sfx('click2');
+            setMessage('能量豆：后 +1 升级能量（1/9）。接着连点【后】卡花金币买满其余 8 点。', 'success');
+            refreshAll();
+          } catch (err) {
+            sfx('error');
+            setMessage(UI.reasonText(err), 'error');
+            refreshAll();
+          }
+          return;
+        }
+        setMessage(state.level === 1
+          ? '训练官：能量豆已经出现；本关请先拖动【车】到 a8 的僵尸上。'
+          : '训练官：本关请把能量豆拖到棋盘上调整站位。', 'info');
+        return;
+      }
       if (kind === KIND.KING && chapterOf() !== 2) {
         sfx('error');
         setMessage('能量豆不能给王。', 'warn');
@@ -799,6 +2885,32 @@
 
     function beanToBoard() {
       if (!state || state.preChoice !== null) return;
+      if (tutorialActive()) {
+        if (state.level === 1) {
+          setMessage('训练官：能量豆已经出现；本关请先拖动【车】到 a8 的僵尸上。', 'info');
+          return;
+        }
+        if (state.level === 3) {
+          var bStep3 = tutorialStep();
+          setMessage(bStep3 && bStep3.id === 'bean_queen'
+            ? '训练官：本关请把能量豆拖到【后】的兵种卡上，不要拖到棋盘。'
+            : '训练官：现在请按浮窗提示操作。', 'warn');
+          return;
+        }
+        var step = tutorialStep();
+        if (!step || step.id !== 'bean_layout') {
+          setMessage('训练官：能量豆已经用过了，请按浮窗继续。', 'info');
+          return;
+        }
+        try {
+          PROG.applyPreChoice(state, PRE.LAYOUT);
+          tutorialAdvanceTo('move_bishop');
+          sfx('click2');
+          setMessage('调整站位：先把【象】从 c1 移到 h1。', 'info');
+          refreshAll();
+        } catch (err) { setMessage(UI.reasonText(err), 'error'); }
+        return;
+      }
       try {
         PROG.applyPreChoice(state, PRE.LAYOUT);
         sfx('click2');
@@ -816,12 +2928,16 @@
       itemBar.classList.toggle('ch2', chapter === 2);
       var usable = (state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN) &&
         ui.mode !== 'PROMOTION_PICK' && !!R.findKing(state.board);
+      var tutStep = tutorialActive() ? tutorialStep() : null;
       function addTile(glyph, name, priceText, opts) {
         opts = opts || {};
+        var gateId = opts.gate || opts.item || null;
+        var allowedInTutorial = !tutorialActive() || (!!gateId && tutorialAllowsItem(gateId));
         var btn = UI.el('button', 'item-tile' + (opts.armed ? ' armed' : '') + (opts.cls ? ' ' + opts.cls : ''));
         btn.type = 'button';
-        btn.disabled = !usable || !!opts.disabled;
+        btn.disabled = !usable || !!opts.disabled || !allowedInTutorial;
         if (opts.item) btn.dataset.item = opts.item;
+        if (tutStep && tutStep.targetItem && (opts.item || opts.gate) === tutStep.targetItem) btn.classList.add('tutorial-target');
         btn.appendChild(UI.el('span', 'it-glyph', glyph));
         btn.appendChild(UI.el('span', 'it-name', name));
         btn.appendChild(UI.el('span', 'it-price', priceText));
@@ -834,6 +2950,7 @@
         var confirming = ui.itemArmed === 'GREEDY_EYE';
         var spec = items.GREEDY_EYE;
         addTile('◎', '贪婪之瞳', owned ? '已激活' : (confirming ? '再点确认' : spec.cost), {
+          gate: 'GREEDY_EYE',
           cls: owned ? 'passive' : '',
           armed: owned || confirming,
           disabled: owned || state.gold < spec.cost,
@@ -848,6 +2965,7 @@
         var spec = items.TIME_BOMB;
         var priceText = armed ? '已启动' : (used ? '本关已用' : (confirming ? '再点确认' : spec.cost));
         addTile('◷', '时空爆弹', priceText, {
+          gate: 'TIME_BOMB',
           armed: armed || confirming,
           disabled: armed || used || state.gold < spec.cost,
           onClick: function () { onSimpleItemTap('TIME_BOMB'); }
@@ -871,11 +2989,13 @@
         });
         var gainerOwned = SH.goldGainerCount(state) >= D.CH2_ECONOMY.GOLD_GAINER_TOTAL_MAX;
         addTile('◉', '金币人', gainerOwned ? '已持' : (ui.gainerArmed === 'GOLD_GAINER' ? '再点确认' : items.GOLD_GAINER.cost), {
+          gate: 'GOLD_GAINER',
           armed: ui.gainerArmed === 'GOLD_GAINER',
           disabled: gainerOwned || state.gold < items.GOLD_GAINER.cost,
           onClick: function () { onGainerTap('GOLD_GAINER'); }
         });
-        addTile('◉', '金币+', gainerOwned ? '已持' : (ui.gainerArmed === 'GOLD_GAINER_PLUS' ? '再点确认' : items.GOLD_GAINER_PLUS.cost), {
+        addTile('◉', '金币人+', gainerOwned ? '已持' : (ui.gainerArmed === 'GOLD_GAINER_PLUS' ? '再点确认' : items.GOLD_GAINER_PLUS.cost), {
+          gate: 'GOLD_GAINER_PLUS',
           armed: ui.gainerArmed === 'GOLD_GAINER_PLUS',
           disabled: gainerOwned || state.gold < items.GOLD_GAINER_PLUS.cost,
           onClick: function () { onGainerTap('GOLD_GAINER_PLUS'); }
@@ -953,11 +3073,13 @@
       });
       var gainerOwned1 = SH.goldGainerCount(state) >= D.economyForChapter(1).GOLD_GAINER_TOTAL_MAX;
       addTile('◉', '金币人', gainerOwned1 ? '已持' : (ui.gainerArmed === 'GOLD_GAINER' ? '再点确认' : items1.GOLD_GAINER.cost), {
+        gate: 'GOLD_GAINER',
         armed: ui.gainerArmed === 'GOLD_GAINER',
         disabled: gainerOwned1 || state.gold < items1.GOLD_GAINER.cost,
         onClick: function () { onGainerTap('GOLD_GAINER'); }
       });
-      addTile('◉', '金币+', gainerOwned1 ? '已持' : (ui.gainerArmed === 'GOLD_GAINER_PLUS' ? '再点确认' : items1.GOLD_GAINER_PLUS.cost), {
+      addTile('◉', '金币人+', gainerOwned1 ? '已持' : (ui.gainerArmed === 'GOLD_GAINER_PLUS' ? '再点确认' : items1.GOLD_GAINER_PLUS.cost), {
+        gate: 'GOLD_GAINER_PLUS',
         armed: ui.gainerArmed === 'GOLD_GAINER_PLUS',
         disabled: gainerOwned1 || state.gold < items1.GOLD_GAINER_PLUS.cost,
         onClick: function () { onGainerTap('GOLD_GAINER_PLUS'); }
@@ -976,7 +3098,8 @@
       });
       var shovelBtn = UI.el('button', 'item-tile shovel' + (ui.mode === 'SHOVEL' ? ' active' : ''));
       shovelBtn.type = 'button';
-      shovelBtn.disabled = !usable;
+      shovelBtn.disabled = !usable || (tutorialActive() && !tutorialAllowsItem('SHOVEL'));
+      if (tutStep && tutStep.targetItem === 'SHOVEL') shovelBtn.classList.add('tutorial-target');
       shovelBtn.appendChild(UI.el('span', 'it-glyph', '⛏'));
       shovelBtn.appendChild(UI.el('span', 'it-name', '铲子'));
       shovelBtn.appendChild(UI.el('span', 'it-price', '返还半价'));
@@ -1390,12 +3513,14 @@
       var king = R.findKing(state.board);
 
       if (!king) {
-        panelEl.appendChild(stripRow('点击白方 1-4 行空格放王，也可以把王卡拖到棋盘（王不能攻击、移动或被铲除）'));
+        panelEl.appendChild(stripRow(tutorialActive()
+          ? '训练官正在讲解：按浮窗提示操作。'
+          : '点击白方 1-4 行空格放王，也可以把王卡拖到棋盘（王不能攻击、移动或被铲除）'));
       }
 
       if (MODE_HINT[ui.mode]) {
         var row = stripRow(modeText());
-        row.appendChild(stripBtn('取消', cancelMode));
+        if (!tutorialActive()) row.appendChild(stripBtn('取消', cancelMode));
         panelEl.appendChild(row);
       }
 
@@ -1418,7 +3543,8 @@
           var maxT = maxTargetsOf(piece.kind, lv);
           var srow = stripRow('【' + UI.kindLabel(piece.kind) + '】Lv' + lv + ' @' + B.toAlgebraic(sel.row, sel.col) +
             ' · 红格攻击' + (ui.moveHints.length ? ' · 蓝点移动' : ''));
-          if (ui.attackTargets.length > 0 && maxT > 1 && !isImmediateAttack(piece.kind, lv)) {
+          if (ui.attackTargets.length > 0 && maxT > 1 && !isImmediateAttack(piece.kind, lv) &&
+              !(tutorialActive() && state.level === 3)) {
             srow.appendChild(stripBtn('发射 ' + ui.picked.length + '/' + maxT, function () {
               var p = B.getCell(state.board, sel.row, sel.col);
               if (p) fireAttack(p, ui.picked.slice());
@@ -1435,7 +3561,7 @@
         }
       }
 
-      if (state.phase === PHASE.PLAYER_TURN && ui.mode === 'IDLE' && !ui.selected && king) {
+      if (state.phase === PHASE.PLAYER_TURN && ui.mode === 'IDLE' && !ui.selected && king && !tutorialActive()) {
         var chainNow = activeChain();
         var skipRow = stripRow(chainNow
           ? '践踏连击：只能用这匹马继续攻击（商店仍可用）'
@@ -1451,7 +3577,7 @@
         panelEl.appendChild(stripRow('僵尸行动中……点击棋盘可跳过回放'));
       }
 
-      if (ui.debugOn) {
+      if (ui.debugOn && !tutorialActive()) {
         var drow = UI.el('div', 'strip-row');
         drow.appendChild(stripBtn('+999999 金币', function () {
           var grant = D.economyForChapter(chapterOf()).DEBUG_GOLD_GRANT;
@@ -1473,10 +3599,10 @@
           refreshAll();
         }));
         var selJump = UI.el('select', 'debug-select');
-        for (var i = 1; i <= D.totalLevels(chapterOf()); i += 1) {
+        for (var i = 1; i <= D.totalLevels(state.chapter); i += 1) {
           var opt = UI.el('option');
           opt.value = String(i);
-          opt.textContent = '第 ' + i + ' 天';
+          opt.textContent = '第 ' + i + ' ' + levelUnit();
           selJump.appendChild(opt);
         }
         selJump.value = String(state.level);
@@ -1489,7 +3615,7 @@
             PROG.jumpToLevel(state, parseInt(selJump.value, 10));
             recordCurrentLevelStart();
             sfx('turn');
-            setMessage('调试：跳转到第 ' + state.level + ' 天。', 'warn');
+            setMessage('调试：跳转到第 ' + state.level + ' ' + levelUnit() + '。', 'warn');
             refreshAll();
           } catch (err) { setMessage(UI.reasonText(err), 'error'); }
         }));
@@ -1536,6 +3662,26 @@
         couldDrag: layoutDrag || strikeDrag || actionDrag,
         dragMode: layoutDrag ? 'layout' : (strikeDrag ? 'strike' : (actionDrag ? 'action' : null))
       };
+      if (tutorialActive() && canvasPress.couldDrag) {
+        var tStep = tutorialStep();
+        if (tStep && tStep.mode === 'drag') {
+          canvasPress.couldDrag = piece && piece.kind === tStep.fromKind &&
+            sq.row === tStep.from.row && sq.col === tStep.from.col;
+        } else if (tStep && tStep.mode === 'any') {
+          canvasPress.couldDrag = true;
+        } else if (tStep && tStep.mode === 'layout') {
+          canvasPress.couldDrag = piece && piece.owner === D.OWNER.PLANT &&
+            piece.kind === tStep.species && sq.row === tStep.from.row && sq.col === tStep.from.col;
+        } else if (tStep && tStep.mode === 'attack') {
+          canvasPress.couldDrag = true;
+        } else if (tStep && tStep.mode === 'march') {
+          canvasPress.couldDrag = plantPiece && piece.kind === KIND.PAWN;
+        } else if (tStep && (tStep.mode === 'strike' || tStep.mode === 'chain')) {
+          canvasPress.couldDrag = plantPiece && piece.kind === tStep.attackerKind;
+        } else {
+          canvasPress.couldDrag = false;
+        }
+      }
     });
 
     canvas.addEventListener('pointermove', function (e) {
@@ -1603,6 +3749,16 @@
         if (!attacker || attacker.owner !== D.OWNER.PLANT) { clearSelection(); refreshAll(); return; }
         var drop = cellAtClientPoint(e.clientX, e.clientY);
         if (drop && inList(ui.attackTargets, drop)) {
+          if (tutorialActive()) {
+            var tutTargets = targetsFromClick(attacker, drop);
+            if (!tutorialAttackAllowed(attacker, tutTargets)) {
+              clearSelection();
+              tutorialBlockedAttack();
+              updateCursorGhost();
+              refreshAll();
+              return;
+            }
+          }
           if (dMode === 'strike' && state.phase === PHASE.PLACEMENT) {
             try {
               PROG.applyPreChoice(state, PRE.FIRST_STRIKE);
@@ -1621,6 +3777,15 @@
           return;
         }
         if (dMode === 'action' && drop && inList(ui.moveHints, drop)) {
+          if (tutorialActive()) {
+            var mvStep = tutorialStep();
+            if (!(state.level === 3 && mvStep && mvStep.mode === 'march')) {
+              clearSelection();
+              setMessage('训练官：本关只需消灭目标僵尸，不能移动植物。', 'warn');
+              refreshAll();
+              return;
+            }
+          }
           moveSelectedTo(drop);
           return;
         }
@@ -1670,6 +3835,10 @@
       e.preventDefault();
       if (replay.isActive()) return;
       if (UI.isModalOpen()) return;
+      if (tutorialActive()) {
+        setMessage('训练官：按浮窗提示操作。', 'info');
+        return;
+      }
       cancelMode();
     });
 
@@ -1697,6 +3866,10 @@
       var dbl = lastTapInfo && lastTapInfo.row === sq.row && lastTapInfo.col === sq.col &&
         (t - lastTapInfo.t) < 340;
       lastTapInfo = { row: sq.row, col: sq.col, t: t };
+      if (tutorialActive()) {
+        tutorialHandleTap(sq, dbl);
+        return;
+      }
       if (dbl) {
         var cell = B.getCell(state.board, sq.row, sq.col);
         if (cell && cell.owner === D.OWNER.ZOMBIE && tryAutoAttackZombie(sq)) return;
@@ -1710,13 +3883,39 @@
       var strikeReady = state.phase === PHASE.PLACEMENT && state.preChoice === null;
       var playerReady = state.phase === PHASE.PLAYER_TURN && !state.playerActed;
       if (!strikeReady && !playerReady) return false;
+      if (tutorialActive()) {
+        var tStep = tutorialStep();
+        if (!tStep) { tutorialBlockedAttack(); return true; }
+        if (state.level === 2) {
+          if (tStep.mode !== 'attack' || !tutorialIsTarget(sq, tStep)) {
+            tutorialBlockedAttack();
+            return true;
+          }
+        } else if (state.level === 3) {
+          if (tStep.mode !== 'march') {
+            tutorialBlockedAttack();
+            return true;
+          }
+        } else if (state.level >= 4) {
+          if ((tStep.mode !== 'strike' && tStep.mode !== 'chain') || !tutorialIsTarget(sq, tStep)) {
+            tutorialBlockedAttack();
+            return true;
+          }
+        } else if ((tStep.mode !== 'dblclick' && tStep.mode !== 'any') || !tutorialIsTarget(sq, tStep)) {
+          tutorialBlockedAttack();
+          return true;
+        }
+      }
       if (ui.mode !== 'IDLE' || ui.selected) return false;
       var best = null;
       var chapter = chapterOf();
       var chain = activeChain();
+      var tutPick = tutorialActive() ? tutorialStep() : null;
       B.listPieces(state.board).forEach(function (p) {
         if (p.owner !== D.OWNER.PLANT) return;
         if (p.kind === KIND.KING && chapter !== 2) return;
+        if (tutPick && state.level === 3 && p.kind !== KIND.PAWN) return;
+        if (tutPick && state.level >= 4 && p.kind !== tutPick.attackerKind) return;
         if (chain && (p.row !== chain.row || p.col !== chain.col)) return;
         var lvl = state.species.level[p.kind];
         var targets = R.playerAttackTargets(p, state.board, lvl, chapter);
@@ -1759,6 +3958,16 @@
 
     // 放下王（点击棋盘或拖王卡到棋盘均走这里）
     function placeKingAt(sq) {
+      if (tutorialActive()) {
+        var tStep = tutorialStep();
+        if (tStep && tStep.mode === 'place' && tStep.species === KIND.KING) {
+          if (tutorialIsTarget(sq, tStep)) return tutorialPlace(KIND.KING, tStep.cell);
+          tutorialFail('王必须放到 e1。');
+          return false;
+        }
+        setMessage('训练官：先按浮窗提示点击【王】并放到 e1。', 'info');
+        return false;
+      }
       var cell = B.getCell(state.board, sq.row, sq.col);
       if (sq.row < D.PLANT_ROW_MIN || sq.row > D.PLANT_ROW_MAX || cell) {
         sfx('error');
@@ -2039,6 +4248,16 @@
       ui.promotionKind = null;
       ui.promotionHints = [];
       setMessage('升变完成：' + UI.kindLabel(res.piece.kind) + ' 落于 ' + B.toAlgebraic(dest.row, dest.col) + '。', 'success');
+      if (tutorialActive() && state.level === 3) {
+        TUT.promoted = true;
+        state.phase = PHASE.PLAYER_TURN;
+        state.playerActed = false;
+        state.result = null;
+        ui.locked = false;
+        ui.transitioning = false;
+        refreshAll();
+        return;
+      }
       refreshAll();
       if (res.ended) { handleWaveCleared(); return; }
       if (res.timePaused) {
@@ -2075,6 +4294,12 @@
 
     function fireAttack(attacker, targets, opts) {
       opts = opts || {};
+      if (tutorialActive() && !tutorialAttackAllowed(attacker, targets)) {
+        tutorialBlockedAttack();
+        return false;
+      }
+      var tutStepNow = tutorialActive() ? tutorialStep() : null;
+      tutorialBeforeAttack(tutStepNow);
       var chapter = chapterOf();
       var level = state.species.level[attacker.kind];
       var maxT = maxTargetsOf(attacker.kind, level);
@@ -2104,6 +4329,16 @@
         setMessage(UI.reasonText(err), 'error');
         refreshAll();
         return;
+      }
+      if (tutStepNow && state.chapter === 0 && state.level === 2 && tutStepNow.mode === 'attack') {
+        var expectedCellsClear = (tutStepNow.cells || []).every(function (cell) {
+          return !B.getCell(state.board, cell.row, cell.col);
+        });
+        if (attacker.kind !== tutStepNow.attackerKind || !expectedCellsClear) {
+          if (TUT.retrySnapshot) tutorialAttackFail(tutStepNow);
+          else tutorialFail(tutStepNow.failText || '这一击没有按训练要求完成。');
+          return true;
+        }
       }
       sfx('shoot');
       var dmg = C.plantAttackAt(attacker.kind, level, chapter);
@@ -2290,6 +4525,7 @@
         return;
       }
       function conclude() {
+        if (tutorialAfterAttack(tutStepNow, res)) return;
         if (res.extraTurn) {
           ui.locked = false;
           setMessage(msg + ' · 践踏连击：你可以继续用这匹马攻击，或点「结束连击」交出回合。', 'success');
@@ -2395,6 +4631,95 @@
     // —— 过关推进 ——
     function handleWaveCleared() {
       if (!state || state.phase !== PHASE.WON || ui.transitioning) return;
+      if (state.chapter === 0 && state.level === 1 && tutorialActive()) {
+        ui.transitioning = true;
+        ui.locked = true;
+        setMessage('训练官：4 只僵尸全部清理完毕！', 'success');
+        refreshAll();
+        return;
+      }
+      if (state.chapter === 0 && state.level === 2 && tutorialActive()) {
+        ui.transitioning = true;
+        ui.locked = true;
+        setMessage('训练官：尸马被吃掉，第 2 关目标完成！', 'success');
+        refreshAll();
+        return;
+      }
+      if (state.chapter === 0 && state.level >= 3 && tutorialActive()) {
+        var stepW = tutorialStep();
+        if (!stepW) return;
+        function resumePlayerTurn() {
+          state.phase = PHASE.PLAYER_TURN;
+          state.playerActed = false;
+          state.result = null;
+          ui.locked = false;
+          ui.transitioning = false;
+        }
+        if (state.level === 3 && stepW.mode === 'barrage') {
+          resumePlayerTurn();
+          ui.locked = true;
+          setMessage('弹幕清场！射线上的 11 只僵尸兵全部被清除。', 'success');
+          refreshAll();
+          var pressToken = actionToken;
+          setTimeout(function () {
+            if (pressToken !== actionToken || !tutorialActive()) return;
+            var cur = tutorialStep();
+            if (!cur || cur.mode !== 'barrage') return;
+            var spawned = ST.spawnTrainingWave(state, D.TRAINING.waves.l3Press);
+            spawned.forEach(function (sp) { pushFx({ type: 'ring', row: sp.row, col: sp.col, color: '#ff7a4d' }); });
+            ui.locked = false;
+            tutorialAdvanceTo('pawn_upgrade');
+            setMessage('新的敌方小兵在 a8、b8、c8、d8 出现（共 4 只）！先补强：把【兵】升到 Lv4 并种下。', 'warn');
+            refreshAll();
+          }, 1000);
+          return;
+        }
+        if (state.level === 3) {
+          resumePlayerTurn();
+          setMessage(stepW.mode === 'march' ? '又清掉一批僵尸——继续推进你的兵！' : '继续完成本关吧。', 'success');
+          refreshAll();
+          return;
+        }
+        if (state.level === 4) {
+          ui.transitioning = true;
+          ui.locked = true;
+          sfx('wave');
+          setMessage('H4 的僵尸象倒下，第 4 关目标完成！', 'success');
+          tutorialAdvanceTo('tip');
+          refreshAll();
+          return;
+        }
+        if (state.level === 5 && stepW.id === 'second_strike') {
+          resumePlayerTurn();
+          ST.spawnTrainingLastWave(state, Math.random);
+          tutorialAdvanceTo('last_wave');
+          setMessage('僵尸后倒下了！但最后一波来了：敌方半场（第 5-8 行）每一格都堆满了僵尸车或僵尸后——紧急时刻！', 'warn');
+          refreshAll();
+          return;
+        }
+        if (state.level === 5 && stepW.id === 'last_wave') {
+          resumePlayerTurn();
+          tutorialAdvanceTo('tip');
+          setMessage('推车×8 清空了全屏僵尸！', 'success');
+          refreshAll();
+          return;
+        }
+        resumePlayerTurn();
+        setMessage('继续完成本关吧。', 'success');
+        refreshAll();
+        return;
+      }
+      if (state.chapter === 0) {
+        ui.transitioning = true;
+        ui.locked = true;
+        sfx('wave');
+        var lessonNow = trainingLessonNow();
+        setMessage('训练 ' + state.level + '/' + D.TRAINING.days + ' 完成' +
+          (lessonNow ? '：' + lessonNow.title : '') + '！', 'success');
+        refreshAll();
+        openTrainingLessonModal(lessonNow);
+        return;
+      }
       var token = actionToken;
       ui.transitioning = true;
       ui.locked = true;
@@ -2423,23 +4748,106 @@
     }
 
     function chapterMapName(no) {
+      if (no === 0) return D.TRAINING.name;
       var ch = D.CHAPTERS[(no || 1) - 1];
       return ch ? ch.theme : '';
     }
 
+    // —— 训练场：完成一课 / 整场训练 ——
+    function openTrainingLessonModal(lesson) {
+      if (!lesson) { advanceTraining(); return; }
+      var wrap = UI.el('div', 'result-body');
+      wrap.appendChild(UI.el('p', 'result-sub', lesson.done));
+      var next = state.level < D.TRAINING.days ? D.trainingLevel(state.level + 1) : null;
+      if (next) {
+        wrap.appendChild(UI.el('p', 'panel-sub', '下一课「' + next.title + '」：' + next.hint));
+      } else {
+        wrap.appendChild(UI.el('p', 'panel-sub', '训练场 5 关全部完成！点「完成训练」查看毕业总结，之后可以回到选关重温任意一关，也可以前往「经典模式」第一章开始 20 天防线。'));
+      }
+      var row = UI.el('div', 'modal-actions');
+      if (state.level < D.TRAINING.days) {
+        var backBtn = UI.el('button', 'btn', '返回选关');
+        backBtn.type = 'button';
+        backBtn.addEventListener('click', exitToTrainingSelect);
+        row.appendChild(backBtn);
+      }
+      var btn = UI.el('button', 'btn primary', state.level < D.TRAINING.days ? '进入下一关' : '完成训练');
+      btn.type = 'button';
+      btn.addEventListener('click', advanceTraining);
+      row.appendChild(btn);
+      wrap.appendChild(row);
+      UI.openModal(wrap, {
+        title: '训练完成 · 第 ' + state.level + '/' + D.TRAINING.days + ' 关「' + lesson.title + '」',
+        dismissible: false,
+        wide: true
+      });
+    }
+
+    function advanceTraining() {
+      if (!state || state.chapter !== 0) return;
+      UI.closeModal();
+      tutorialStop();
+      cancelModeSilent();
+      clearSelection();
+      ui.layoutPick = null;
+      actionToken += 1;
+      if (state.level >= D.TRAINING.days) {
+        state.phase = PHASE.WON;
+        state.result = 'WON';
+        ui.transitioning = false;
+        ui.locked = false;
+        finishAdventure();
+        return;
+      }
+      startTrainingLevel(state.level + 1);
+    }
+
+    function showTrainingResult() {
+      if (!state) return;
+      ui.locked = true;
+      var wrap = UI.el('div', 'result-body');
+      wrap.appendChild(UI.el('p', 'result-sub',
+        '训练场 ' + D.TRAINING.days + ' 关全部完成！你已经学会：布阵与先手、后·弹幕与兵升变、马的践踏连击、金币人 / 贪婪之瞳 / 时空爆弹 / 推车。'));
+      wrap.appendChild(UI.el('p', 'panel-sub',
+        '可以回到选关重温任意一关，也可以前往「经典模式」第一章「草地家园」，开始真正的 20 天防线。'));
+      var row = UI.el('div', 'modal-actions');
+      var go = UI.el('button', 'btn primary', '回到选关');
+      go.type = 'button';
+      go.addEventListener('click', exitToTrainingSelect);
+      var again = UI.el('button', 'btn', '重温训练');
+      again.type = 'button';
+      again.addEventListener('click', function () { startTrainingLevel(1); });
+      row.appendChild(go);
+      row.appendChild(again);
+      wrap.appendChild(row);
+      UI.openModal(wrap, { title: '训练营结束！', dismissible: false, wide: true });
+    }
+
     function finishAdventure() {
+      if (state.chapter === 0) {
+        meta.trainingDone = true;
+        saveMetaSafe();
+        saveToBoundSlot();
+        sfx('win');
+        setMessage('训练场 ' + D.TRAINING.days + ' 关全部完成！', 'success');
+        refreshAll();
+        showTrainingResult();
+        return;
+      }
+      var chapterNo = state.chapter === 2 ? 2 : 1;
       meta.chaptersCleared = meta.chaptersCleared || {};
-      meta.chaptersCleared[state.chapter || 1] = true;
-      meta.bestDay = Math.max(meta.bestDay, D.totalLevels(chapterOf()));
+      meta.chaptersCleared[chapterNo] = true;
+      meta.bestDay = Math.max(meta.bestDay, D.totalLevels(state.chapter));
       var score = PROG.computeScore(state);
       if (score > meta.bestScore) meta.bestScore = score;
       saveMetaSafe();
       saveToBoundSlot();
       sfx('win');
-      setMessage('第 ' + (state.chapter || 1) + ' 章「' + chapterMapName(state.chapter || 1) + '」20 天全部通关！', 'success');
+      setMessage('第 ' + chapterNo + ' 章「' + chapterMapName(chapterNo) + '」' +
+        D.totalLevels(state.chapter) + ' 天全部通关！', 'success');
       refreshAll();
       ui.locked = true;
-      var story = D.STORY && D.STORY[state.chapter || 1];
+      var story = D.STORY && D.STORY[chapterNo];
       if (story && story.ending) {
         openStoryModal(story.ending, '查看结算', showResult);
       } else {
@@ -2459,35 +4867,43 @@
       if (!state) return;
       ui.locked = true;
       var isWin = state.result === 'WON';
-      var chapterNo = state.chapter || 1;
+      if (isTraining() && isWin) { showTrainingResult(); return; }
+      var training = isTraining();
+      var chapterNo = training ? 0 : (state.chapter || 1);
       var wrap = UI.el('div', 'result-body');
-      var totalDays = D.totalLevels(chapterOf());
-      wrap.appendChild(UI.el('p', 'result-sub', isWin
-        ? (chapterNo === 1
-          ? '你完成了第 1 章「' + chapterMapName(1) + '」全部 20 天，第 2 章「激情轮船」已解锁！'
-          : '你完成了第 ' + chapterNo + ' 章「' + chapterMapName(chapterNo) + '」全部 20 天，下一章内容制作中，敬请期待。')
-        : '你的王倒下了。调整阵型与升级路线，再来一次！'));
+      var totalDays = D.totalLevels(state.chapter);
+      var unit = levelUnit();
+      wrap.appendChild(UI.el('p', 'result-sub', training
+        ? '训练第 ' + state.level + ' 关失守。选关直入即可立刻重来，训练场不会影响正式进度！'
+        : (isWin
+          ? (chapterNo === 1
+            ? '你完成了第 1 章「' + chapterMapName(1) + '」全部 20 天，第 2 章「激情轮船」已解锁！'
+            : '你完成了第 ' + chapterNo + ' 章「' + chapterMapName(chapterNo) + '」全部 20 天，下一章内容制作中，敬请期待。')
+          : '你的王倒下了。调整阵型与升级路线，再来一次！')));
 
       var stats = UI.el('div', 'result-stats');
-      stats.appendChild(kvRow('到达天数', '第 ' + state.level + ' 天 / ' + totalDays));
+      stats.appendChild(kvRow(training ? '到达关卡' : '到达天数', '第 ' + state.level + ' ' + unit + ' / ' + totalDays));
       stats.appendChild(kvRow('击杀僵尸', state.stats.kills));
       stats.appendChild(kvRow('剩余金币', state.gold));
-      var score = PROG.computeScore(state);
-      if (isWin) {
-        var e = D.economyForChapter(chapterOf());
-        stats.appendChild(kvRow('清关分', totalDays + ' × ' + e.SCORE_PER_LEVEL));
-        stats.appendChild(kvRow('击杀分', state.stats.kills + ' × ' + e.SCORE_PER_KILL));
-        var liq = PROG.liquidationValue(state);
-        if (liq > 0) stats.appendChild(kvRow('植物清算', liq));
-        stats.appendChild(kvRow('通关奖金', e.SCORE_WIN_BONUS));
+      if (!training) {
+        var score = PROG.computeScore(state);
+        if (isWin) {
+          var e = D.economyForChapter(chapterOf());
+          stats.appendChild(kvRow('清关分', totalDays + ' × ' + e.SCORE_PER_LEVEL));
+          stats.appendChild(kvRow('击杀分', state.stats.kills + ' × ' + e.SCORE_PER_KILL));
+          var liq = PROG.liquidationValue(state);
+          if (liq > 0) stats.appendChild(kvRow('植物清算', liq));
+          stats.appendChild(kvRow('通关奖金', e.SCORE_WIN_BONUS));
+        }
+        stats.appendChild(kvRow('总得分', score));
       }
-      stats.appendChild(kvRow('总得分', score));
       wrap.appendChild(stats);
 
       if (runSlot) {
+        var slotPlace = training ? '训练场' : '第 ' + runSlot.chapter + ' 章';
         wrap.appendChild(UI.el('p', 'panel-sub', isWin
-          ? '通关记录已写入 第 ' + runSlot.chapter + ' 章 · 槽位 ' + runSlot.slot + '。'
-          : '本局最后一次自动存档保留在 第 ' + runSlot.chapter + ' 章 · 槽位 ' + runSlot.slot + '，可从章节界面重新打开或删除。'));
+          ? '通关记录已写入 ' + slotPlace + ' · 槽位 ' + runSlot.slot + '。'
+          : '本局最后一次自动存档保留在 ' + slotPlace + ' · 槽位 ' + runSlot.slot + '，可从章节界面重新打开或删除。'));
       }
 
       if (ui.debugUsed) wrap.appendChild(UI.el('p', 'result-debug', '（本次进度使用过 debug 调试）'));
@@ -2498,9 +4914,18 @@
         back1.type = 'button';
         back1.addEventListener('click', exitToChapters);
         row.appendChild(back1);
+      } else if (training) {
+        var retryL = UI.el('button', 'btn primary', '重新开始本关');
+        retryL.type = 'button';
+        retryL.addEventListener('click', function () { startTrainingLevel(state.level); });
+        row.appendChild(retryL);
+        var backT = UI.el('button', 'btn', '返回选关');
+        backT.type = 'button';
+        backT.addEventListener('click', exitToTrainingSelect);
+        row.appendChild(backT);
       } else {
         if (runLevelStarts[state.level]) {
-          var rewindBtn = UI.el('button', 'btn', '回到第 ' + state.level + ' 天开头');
+          var rewindBtn = UI.el('button', 'btn', '回到第 ' + state.level + ' ' + unit + '开头');
           rewindBtn.type = 'button';
           rewindBtn.addEventListener('click', function () { confirmRewind(state.level, showResult); });
           row.appendChild(rewindBtn);
@@ -2516,7 +4941,7 @@
       }
       wrap.appendChild(row);
       UI.openModal(wrap, {
-        title: isWin ? '冒险胜利！' : '第 ' + state.level + ' 天 失守',
+        title: isWin ? '冒险胜利！' : (training ? '训练第 ' + state.level + ' 关 失败' : '第 ' + state.level + ' 天 失守'),
         dismissible: false,
         wide: true
       });
@@ -2577,6 +5002,23 @@
         ui.layoutPick = null;
         refreshAll();
         return;
+      }
+      if (tutorialActive() && state.level === 2) {
+        var layoutStep = tutorialStep();
+        var expected = layoutStep && layoutStep.mode === 'layout' &&
+          layoutStep.species === piece.kind &&
+          from.row === layoutStep.from.row && from.col === layoutStep.from.col &&
+          to.row === layoutStep.cell.row && to.col === layoutStep.cell.col;
+        if (!expected) {
+          ui.layoutPick = null;
+          sfx('error');
+          setMessage(layoutStep && layoutStep.mode === 'layout'
+            ? '训练官：请把【' + UI.kindLabel(layoutStep.species) + '】从 ' +
+              tutorialCellName(layoutStep.from) + ' 移到 ' + tutorialCellName(layoutStep.cell) + '。'
+            : '训练官：现在不是调整站位的时候。', 'warn');
+          refreshAll();
+          return;
+        }
       }
       var invalid = layoutCellValid(piece, to);
       if (invalid) {
@@ -2681,6 +5123,11 @@
     }
 
     function startPlantDrag(kind, e) {
+      if (tutorialActive()) {
+        tilePress = null;
+        setMessage('训练官：本关请点击兵种卡，再点击棋盘格。', 'info');
+        return;
+      }
       ui.dragKind = { kind: kind };
       ui.mode = 'IDLE';
       ui.pendingKind = null;
@@ -2704,6 +5151,11 @@
     // —— 道具拖拽：药水 → 兵种卡；推车 → 指定列；推车×8 → 任意格触发 ——
     function startItemDrag(id, e) {
       if (!state || !ui || !shopOpen()) { itemProbe = null; return; }
+      if (tutorialActive() && !tutorialAllowsItem(id)) {
+        itemProbe = null;
+        setMessage('训练官：现在请按浮窗提示使用道具。', 'info');
+        return;
+      }
       ui.dragItem = { id: id };
       ui.dragKind = null;
       ui.cartX8Armed = false;
@@ -2795,6 +5247,25 @@
     function tryShovel(sq) {
       var piece = B.getCell(state.board, sq.row, sq.col);
       if (!state) return;
+      if (tutorialActive()) {
+        var shovelStep = tutorialStep();
+        var tutorialShovelOk = false;
+        if (shovelStep && shovelStep.mode === 'shovel') {
+          tutorialShovelOk = sq.row === shovelStep.cell.row && sq.col === shovelStep.cell.col &&
+            !!piece && piece.owner === D.OWNER.PLANT && piece.kind === shovelStep.species;
+        } else if (shovelStep && tutorialAllowsItem('SHOVEL')) {
+          tutorialShovelOk = !!piece && piece.owner === D.OWNER.PLANT && piece.kind !== KIND.KING;
+        }
+        if (!tutorialShovelOk) {
+          sfx('error');
+          setMessage(shovelStep && shovelStep.mode === 'shovel'
+            ? '训练官：本课请铲除 ' + tutorialCellName(shovelStep.cell) + ' 的【' +
+              UI.kindLabel(shovelStep.species) + '】。'
+            : '训练官：现在请按浮窗提示操作。', 'warn');
+          refreshAll();
+          return;
+        }
+      }
       if (chapterOf() === 2) {
         if (piece && piece.owner === D.OWNER.ZOMBIE) {
           try {
@@ -3017,10 +5488,21 @@
 
     // —— 退出 / 帮助 / 存档弹窗 ——
     function exitToChapters() {
+      if (isTraining()) tutorialStop();
       UI.closeModal();
       maybeSaveOnExit();
       hide();
       onExit('chapters');
+    }
+
+    // 训练场专用：离开战斗并直接打开 5 关选关弹窗
+    function exitToTrainingSelect() {
+      tutorialStop();
+      UI.closeModal();
+      maybeSaveOnExit();
+      hide();
+      onExit('chapters');
+      if (deps.onOpenTrainingSelect) deps.onOpenTrainingSelect();
     }
 
     // —— 回溯：每关开头快照 ——
@@ -3043,7 +5525,7 @@
       actionToken += 1;
       replay.skip();
       UI.closeModal();
-      var nextState = ST.createGameState({ chapter: next.chapter || 1, level: 1 });
+      var nextState = ST.createGameState({ chapter: next.chapter === 0 ? 0 : (next.chapter || 1), level: 1 });
       STORE.applySaveData(nextState, next);
       state = nextState;
       runLevelStarts = JSON.parse(JSON.stringify(next.levelStarts || {}));
@@ -3052,7 +5534,14 @@
       ui.debugOn = keepDebugOn;
       applyChapterTheme();
       if (audio && audio.startBgm) audio.startBgm(state.chapter);
-      var msg = '已回溯到第 ' + level + ' 天开头：之后的天数进度已清除，无法恢复。';
+      if (state.chapter === 0 && (state.level === 1 || state.level === 2) &&
+          state.phase === PHASE.PLACEMENT) {
+        tutorialStart();
+        saveToBoundSlot();
+        sfx('turn');
+        return true;
+      }
+      var msg = '已回溯到第 ' + level + ' ' + levelUnit() + '开头：之后的进度已清除，无法恢复。';
       if (!R.findKing(state.board)) msg += ' 请先在白方 1-4 行放置你的王。';
       setMessage(msg, 'warn');
       saveToBoundSlot();
@@ -3062,9 +5551,10 @@
     }
 
     function confirmRewind(level, backFn) {
-      var text = '回到第 ' + level + ' 天开头？' + (level < state.level
-        ? '第 ' + level + ' 天之后的进度与回溯点将被清除，'
-        : '第 ' + level + ' 天当前已进行的进度将被清除，') + '且无法撤销。';
+      var unit = levelUnit();
+      var text = '回到第 ' + level + ' ' + unit + '开头？' + (level < state.level
+        ? '第 ' + level + ' ' + unit + '之后的进度与回溯点将被清除，'
+        : '第 ' + level + ' ' + unit + '当前已进行的进度将被清除，') + '且无法撤销。';
       UI.confirmModal({
         title: '确认回溯',
         text: text,
@@ -3078,24 +5568,25 @@
 
     function openRewindPicker() {
       if (!state) return;
+      var unit = levelUnit();
       var levels = STORE.levelStartLevels(runLevelStarts);
       var wrap = UI.el('div', 'save-body');
       wrap.appendChild(UI.el('p', 'panel-sub', levels.length
-        ? '选择要回到的天数开头。回溯后，所选天数之后的进度与回溯点会被清除，且无法恢复。'
+        ? '选择要回到的' + (isTraining() ? '关卡' : '天数') + '开头。回溯后，所选' + (isTraining() ? '关卡' : '天数') + '之后的进度与回溯点会被清除，且无法恢复。'
         : '当前存档还没有可回溯的关卡开头（旧版存档会在进入下一关后开始记录）。'));
       levels.forEach(function (lv) {
         var row = UI.el('div', 'save-row');
         var info = UI.el('div', 'save-info');
-        info.appendChild(UI.el('span', 'save-name', '第 ' + lv + ' 天 开头'));
+        info.appendChild(UI.el('span', 'save-name', '第 ' + lv + ' ' + unit + ' 开头'));
         var bits = [];
-        if (lv === state.level) bits.push('当前天数');
+        if (lv === state.level) bits.push(isTraining() ? '当前关卡' : '当前天数');
         var t = levelSnapshotTime(lv);
         if (t) bits.push('快照 ' + t);
         info.appendChild(UI.el('span', 'save-sub', bits.join(' · ') || '—'));
         row.appendChild(info);
         var actions = UI.el('div', 'save-actions');
         var btn = UI.el('button', 'btn small' + (lv === state.level ? ' primary' : ''),
-          lv === state.level ? '回到本关开头' : '回溯到第 ' + lv + ' 天');
+          lv === state.level ? '回到本关开头' : '回溯到第 ' + lv + ' ' + unit);
         btn.type = 'button';
         btn.addEventListener('click', function () { confirmRewind(lv, openRewindPicker); });
         actions.appendChild(btn);
@@ -3113,9 +5604,26 @@
 
     function confirmExit() {
       if (!state) { exitToChapters(); return; }
+      if (isTraining()) {
+        var tw = UI.el('div', 'modal-body');
+        tw.appendChild(UI.el('p', 'modal-text',
+          '训练场不使用存档槽，也不会影响正式进度。可以随时回到选关，重选任意一关从「刚进关」的局面重新开始。'));
+        var trow = UI.el('div', 'modal-actions');
+        var resumeBtn = UI.el('button', 'btn primary', '继续训练');
+        resumeBtn.type = 'button';
+        resumeBtn.addEventListener('click', UI.closeModal);
+        trow.appendChild(resumeBtn);
+        var selectBtn = UI.el('button', 'btn danger-ghost', '返回选关');
+        selectBtn.type = 'button';
+        selectBtn.addEventListener('click', exitToTrainingSelect);
+        trow.appendChild(selectBtn);
+        tw.appendChild(trow);
+        UI.openModal(tw, { title: '游戏菜单' });
+        return;
+      }
       var wrap = UI.el('div', 'modal-body');
       wrap.appendChild(UI.el('p', 'modal-text',
-        '布阵阶段的进度会自动保存到当前存档槽。也可以回溯到某一关的开头——回溯会清除之后的天数进度，且无法恢复。'));
+        '布阵阶段的进度会自动保存到当前存档槽。也可以回溯到某一关的开头——回溯会清除之后的进度，且无法恢复。'));
       var row = UI.el('div', 'modal-actions');
       var backBtn = UI.el('button', 'btn primary', '继续游戏');
       backBtn.type = 'button';
@@ -3173,7 +5681,7 @@
         title: '守住你的王',
         lines: [
           '王不能攻击、移动或被铲除；王被击倒即失守。',
-          '清空场上所有僵尸即进入下一天，共 20 天。',
+          '清空场上所有僵尸即进入下一天，共 20 天；训练场为 5 个关卡，完成目标即过关。',
           '兵走到第 8 行可升变为马/象/车/后，落回白方 1-4 行；进度会自动存档。',
           '右上角「菜单」→「回溯关卡」可回到本关或更早关卡的开头；确认后该关之后的进度会被清除，不可撤销。'
         ]
@@ -3239,11 +5747,16 @@
       sfx('click');
     });
 
-    btnHelp.addEventListener('click', openHelpModal);
-    btnMenu.addEventListener('click', confirmExit);
+    btnHelp.addEventListener('click', function () {
+      openHelpModal();
+    });
+    btnMenu.addEventListener('click', function () {
+      confirmExit();
+    });
 
     global.addEventListener('resize', function () {
       if (rafId) renderer.resize();
+      if (tutorialActive()) tutorialPositionSoon();
     });
     if (global.ResizeObserver) {
       var ro = new global.ResizeObserver(function () { if (rafId) renderer.resize(); });
@@ -3261,12 +5774,15 @@
         if (UI.isModalOpen()) {
           var ov = document.getElementById('overlay');
           if (ov && ov.dataset.dismissible === '1') UI.closeModal();
+        } else if (tutorialActive()) {
+          setMessage('训练官：请按浮窗提示操作。', 'info');
         } else if (state && !replay.isActive() && ui.mode !== 'PROMOTION_PICK') {
           cancelMode();
         }
         return;
       }
       if (!state) return;
+      if (tutorialActive()) return;
       if (e.key && e.key.length === 1) {
         keyBuf = (keyBuf + e.key.toLowerCase()).slice(-5);
         if (keyBuf === 'debug') {
@@ -3287,6 +5803,7 @@
       if (shovelEl) {
         var shovelActive = chapterOf() !== 2 ||
           (!!SH.activeShovel(state) && shovelEl.classList.contains('active'));
+        if (tutorialActive() && !tutorialAllowsItem('SHOVEL')) return;
         if (shopOpen() && shovelActive) shovelProbe = { x: e.clientX, y: e.clientY };
         return;
       }
@@ -3318,6 +5835,11 @@
         var dx = e.clientX - tilePress.x;
         var dy = e.clientY - tilePress.y;
         if (dx * dx + dy * dy > 144) {
+          if (tutorialActive()) {
+            tilePress = null;
+            setMessage('训练官：本关请点击兵种卡，再点击棋盘格。', 'info');
+            return;
+          }
           var kind = tilePress.kind;
           var kingDraggable = kind === KIND.KING && !R.findKing(state.board) &&
             (state.phase === PHASE.PLACEMENT || state.phase === PHASE.PLAYER_TURN) &&
@@ -3351,12 +5873,28 @@
         var bdx = e.clientX - beanPress.x;
         var bdy = e.clientY - beanPress.y;
         if (bdx * bdx + bdy * bdy > 144) {
+          if (tutorialActive()) {
+            var beanStep = tutorialStep();
+            var beanOk = (state.level === 2 && beanStep && beanStep.id === 'bean_layout') ||
+              (state.level === 3 && beanStep && beanStep.id === 'bean_queen');
+            if (!beanOk) {
+              beanPress = null;
+              setMessage(state.level === 1
+                ? '训练官：能量豆已经出现；本关请先拖动【车】到 a8 的僵尸上。'
+                : '训练官：现在请按浮窗提示操作。', 'info');
+              return;
+            }
+          }
           if (state.phase === PHASE.PLACEMENT && state.preChoice === null) {
             ui.dragBean = true;
             lastPointer.x = e.clientX;
             lastPointer.y = e.clientY;
             sfx('click2');
-            setMessage('能量豆：拖到兵种卡 = 升级能量，拖到棋盘 = 调整站位。', 'info');
+            setMessage(state.level === 2 && tutorialActive()
+              ? '能量豆：拖到棋盘上松开，调整站位。'
+              : (state.level === 3 && tutorialActive()
+                ? '能量豆：拖到【后】的兵种卡上松开，给它 +1 升级能量。'
+                : '能量豆：拖到兵种卡 = 升级能量，拖到棋盘 = 调整站位。'), 'info');
             updateCursorGhost();
           } else {
             beanPress = null;
@@ -3437,6 +5975,12 @@
             else if (sqBean) beanToBoard();
             else setMessage('已取消能量豆。', 'info');
           }
+        } else if (tutorialActive()) {
+          setMessage(state.level === 1
+            ? '训练官：能量豆已经出现；本关请先拖动【车】到 a8 的僵尸上。'
+            : (state.level === 3
+              ? '训练官：按住能量豆，拖到【后】的兵种卡上松开。'
+              : '训练官：按住能量豆，拖到棋盘上松开。'), 'info');
         } else if (state.phase === PHASE.PLACEMENT && state.preChoice === null) {
           setMessage('能量豆只能拖动：拖到兵种卡 = 升级能量，拖到棋盘 = 调整站位。', 'info');
         }
@@ -3473,6 +6017,7 @@
 
     return {
       startNewRun: startNewRun,
+      startTrainingLevel: startTrainingLevel,
       resume: resume,
       show: show,
       hide: hide,
