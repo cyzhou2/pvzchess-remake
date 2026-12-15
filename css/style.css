@@ -982,3 +982,19 @@ html, body {
     padding: 8px;
   }
 }
+
+/* —— 教学浮窗停靠：窄屏 / 小屏没有空位时加宽浮窗并压缩棋盘，让出独立停靠位（避免遮挡棋盘与控件） —— */
+.tutorial-box.tut-dock { width: min(420px, calc(100vw - 16px)); }
+@media (orientation: portrait) {
+  #screen-battle.tut-dock .board-col { justify-content: flex-start; }
+  #screen-battle.tut-dock .board-wrap { width: min(100%, var(--tut-board, 240px)); }
+}
+@media (orientation: landscape) {
+  #screen-battle.tut-dock .board-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  #screen-battle.tut-dock .board-wrap { flex: 0 0 auto; height: min(100%, var(--tut-board, 200px)); }
+}

@@ -1,10 +1,15 @@
 # 训练场（新兵营）· 5 关新手教程设计
 
-版本：v1.4  日期：2026-12-15  发布者：cyzhou2
+版本：v1.5  日期：2026-12-15  发布者：cyzhou2
 
 训练场是「经典模式」章节列表最上方的第 0 章，用 5 个短关卡依次教会玩家：放王与脚本布阵、拖动先手与双击自动攻击、能量豆调整站位、铲子返还、药水满级、升级能量（能量豆 / 金币购买）、「后·弹幕」、兵升变、马的践踏连击、金币人+（与金币人二选一）、贪婪之瞳、时空爆弹、小推车与推车×8。5 关全部由训练官文字框（`#tutorial-box`）逐步引导：第 1 关选错兵种或放错王格会判定「训练失败」并重开本关；第 2 关开战后用错植物（例如双击导致后抢攻）只回滚并重来这一步；其余步骤做错只拦截并提示，不判负。
 
-v1.4 主要变化：
+v1.5 主要变化：
+
+- 训练官浮窗**不再遮挡棋盘**：`tutorialPositionBox()` 把棋盘（`#battle-canvas`）与提示条（`#battle-message`）也列入障碍物；常规候选位全部会压到棋盘 / 控件时进入**停靠模式**（`tutorialDockBox`，`.tut-dock`）：浮窗加宽到 `min(420px, 100vw - 16px)` 以减少行数，并用 CSS 变量 `--tut-board` 临时压缩棋盘（下限 96px），在棋盘列里让出独立停靠位——竖屏停在提示条与底部操作区之间（棋盘列置顶），横屏停在棋盘列内棋盘 / 提示条下方；离开停靠时立即恢复原尺寸。停靠 / 退出停靠后用 `tutorialSyncCanvasSize()` 立刻同步画布像素尺寸与渲染器缓存（修复棋盘压缩后点击 / 拖拽命中仍按旧尺寸换算的问题），`setMessage` 换行导致提示条高度变化时同步重排浮窗。
+- 覆盖的问题：电脑端（横屏）第 3 关兵走到 h7、h8 与升变 / 提示步骤时浮窗不再压住棋盘右侧；手机端（竖屏）第 2 关「象打三个兵」「车打三个兵」与第 3 关「后·弹幕」等步骤浮窗不再压住棋盘。探针矩阵（`probe-occlusion.cjs`，第 9 节）：360–1440px 宽共 9 组视口（桌面 1440×900 / 1280×720 / 1024×768，手机横屏 844×390，平板竖屏 768×1024，手机竖屏 414×896 / 390×844 / 375×667 / 360×640）、第 2 / 3 关共 15 次走查 189 个步骤快照，浮窗与棋盘 / 提示条重叠面积、与底部控件 / 目标格重叠、覆盖棋盘格数全部为 0，停靠后画布尺寸与渲染器同步，0 页面错误。
+
+v1.4 主要变化（历史）：
 
 - 训练官浮窗**自动避让 + 目标高亮**：`tutorialPositionBox()` 实时测量并避开能量豆、全部兵种卡、道具卡、底部操作条、右上角按钮，以及当前步骤要操作的棋盘格 / 兵种卡 / 道具 / 能量豆；竖屏（820×1000）与横屏（1440×900）下浮窗都不再遮挡被讲解的棋子或道具。当前要点的兵种卡 / 道具额外加 `.tutorial-target` 金色脉冲高亮（含仅门控、无 `data-item` 的金币人+ / 贪婪之瞳 / 时空爆弹）。
 - 第 3 关：「后·弹幕」先把 b3 射线上的 11 只僵尸兵**全部清空**，停顿约 1 秒后才在 a8、b8、c8、d8 生成 4 只新的僵尸兵（不再是 8 只压境兵）；兵升到 Lv4 后只需在 h2 种 **1 个**兵（100 金），用 Lv4 首步 1 格或 2 格推进到 h8 升变（金币路径终点 8200）。
@@ -152,7 +157,7 @@ v1.3 主要变化（历史）：
 - AI（`js/ai.js` `runTrainingZombieTurn`）：普通僵尸只沿正下方移动 / 原地攻击，同列叠罗汉按行号升序（最下方先走）整列一起前进；第 2 关尸马读取 `lesson.knightPath`（h7→g6→f4→d3）固定路线移动。僵尸后 / 车 / 象在第 5、4 关只按普通僵尸规则直下或攻击（第 5 关场景只用于展示与两次车击，不会进入僵尸回合）。
 - 教学控制器（`battle.js`）：`TUT` 状态机 + 训练官浮窗 `#tutorial-box`（`.tb-label` / `.tb-text` / `.tb-btn`，`hidden` 与 `ui.locked` / `ui.transitioning`）。步骤 mode 全集：第 1 关 `select / place / drag / dblclick / any / wait / tip`；第 2 关 `bean / layout / shovel / potion / start / wait / attack / tip`；第 3 关 `bean / energy / shovel / barrage / upgrade / plant / march / promote / tip`；第 4 关 `energy / place_piece / strike / ack / chain / tip`；第 5 关 `item / strike / last_wave / tip`。
   - `tutorialBuildSteps3/4/5` 构造步骤；`tutorialSync3/4/5` 在每次 `refreshAll` 时按状态推进步骤（后 Lv2 / 车象已铲 / 兵 Lv4 / 兵在 h2 就位 / `PROMOTION_PICK` / `TUT.promoted`；马 Lv2 / 马在 c3 / 马在 a2 / 马在 b4 / 马在 d3 / 马 Lv4 / 马在 f4 / 马在 g2；金币人+ / 贪婪之瞳 / 场景 / 时空爆弹已启动）。`tutorialSync3` 在第 3 关 `queen_energy` 且后 Lv≥2 时直接 `firstStrikeActive = true` + `PROG.startWave` 实现「升级完成后自动先手」；`L3_PAWN_CELLS` 只含 h2 一格，`plant_pawns` 自动装填兵并只高亮 h2。
-  - 浮窗定位与高亮：`tutorialPositionBox()` 读取当前步骤 `anchor`（`species` / `item` / `bean` / `cell`），用 `tutorialAnchorRect`（兵种卡、`tutorialFindItemTile` 查道具卡——无 `data-item` 的 `GREEDY_EYE` / `TIME_BOMB` 按 `.it-name` 文本回退匹配、能量豆、棋盘格 `renderer.cellRect`）算出锚点矩形，再把能量豆槽、全部 `.species-tile`、全部 `.item-tile`、底部操作条 `panelEl`、`.battle-top-right .btn` 与锚点本身作为障碍物，在锚点四周、操作区四周和屏幕角落候选中选重叠面积最小且不越界的位置；浮窗隐藏 / 布局变化后在下一帧 `tutorialPositionSoon()` 重新定位。当前步骤的 `targetSpecies` / `targetItem` 在 `refreshSpecies` / `refreshItems` 里加 `.tutorial-target`（`style.css`：`@keyframes tilePulse` 金色脉冲描边；`refreshItems` 用 `(opts.item || opts.gate) === tutStep.targetItem`，因此仅门控的金币人+、贪婪之瞳、时空爆弹也会高亮），铲子步骤高亮 `.shovel`。
+  - 浮窗定位与高亮：`tutorialPositionBox()` 读取当前步骤 `anchor`（`species` / `item` / `bean` / `cell`），用 `tutorialAnchorRect`（兵种卡、`tutorialFindItemTile` 查道具卡——无 `data-item` 的 `GREEDY_EYE` / `TIME_BOMB` 按 `.it-name` 文本回退匹配、能量豆、棋盘格按 `canvas.getBoundingClientRect()` 实时换算，不用渲染器缓存尺寸）算出锚点矩形；再把能量豆槽、全部 `.species-tile`、全部 `.item-tile`、底部操作条 `panelEl`、`.battle-top-right .btn`、顶栏 `.battle-top`、提示条 `#battle-message`、棋盘 `#battle-canvas` 与锚点本身作为障碍物，在锚点四周、操作区四周和屏幕角落候选中选重叠面积最小且不越界的位置（`tutorialUnionRect` 取底部控件并集 `ctrl` 用于候选与停靠，顶栏 / 提示条 / 棋盘 / 锚点只作障碍不做停靠基准）。常规候选位全都有重叠时调用 `tutorialDockBox()` 进入停靠模式：浮窗加 `.tut-dock`（宽 `min(420px, 100vw - 16px)`），`#screen-battle` 加 `.tut-dock` 并写入 `--tut-board`（`TUT.dockMaxH` 记住本关最大浮窗高度，避免步骤间棋盘来回缩放）；先设竖屏 / 横屏的停靠底边（竖屏 `min(ctrl.top, board-col 底边) - 6`，横屏 `board-col 底边 - 6`），再循环 4 次按 `contentBottom() = max(棋盘底边, 提示条底边)` 与停靠顶边的差值压缩 `--tut-board`（下限 96px），浮窗放在停靠底边上方并与控件水平居中。CSS（`style.css`）：竖屏 `.board-col` 改为 `justify-content: flex-start`、`.board-wrap` 宽取 `--tut-board`；横屏 `.board-col` 改为 `flex-direction: column; justify-content: flex-start` 使棋盘 / 提示条贴顶、`.board-wrap` 高取 `--tut-board`。`tutorialSyncCanvasSize()` 在停靠 / 退出停靠后比较画布 CSS 尺寸与 `canvas.width`（按 dpr），不一致才调用 `renderer.resize()`，保证 `cellAtPoint` 命中换算与屏幕一致。浮窗隐藏 / 步骤变化同步定位，`setMessage` 引起提示条换行时也同步调用 `tutorialPositionBox()`；窗口 `resize` 时重置 `TUT.dockMaxH` 并在下一帧 `tutorialPositionSoon()` 重新定位；`tutorialHideBox` / `tutorialStop` 退出停靠并恢复棋盘。当前步骤的 `targetSpecies` / `targetItem` 在 `refreshSpecies` / `refreshItems` 里加 `.tutorial-target`（`style.css`：`@keyframes tilePulse` 金色脉冲描边；`refreshItems` 用 `(opts.item || opts.gate) === tutStep.targetItem`，因此仅门控的金币人+、贪婪之瞳、时空爆弹也会高亮），铲子步骤高亮 `.shovel`。
   - 输入分发：`tutorialSpeciesTapAdv` 处理能量 / 升级点击（首次点击进入确认态 `ui.energyConfirmKind`，`TUT.energyClicks` 计数并写入浮窗 `TUT.boxExtra`「（已点击 N 次）」，之后每点一次调 `U.buyEnergy`）、种植 / 放棋装填；`tutorialHandleTapAdv` 处理第 3–5 关棋盘点击（march 只能选兵 / 兵攻击 / 双击自动兵攻击；promote 走 `handleCellClick` 的升变流程；strike / chain 需点己方指定兵种再点目标或双击目标；`ack` / `tip` 提示点浮窗按钮）；`tutorialAttackAllowed` 对第 3 关 march（单个目标、攻击者为兵）、第 4/5 关 strike / chain（单个目标、兵种与目标格与步骤一致）做前置校验；`tutorialBeforeAttack`（`chain_d3` 触发伏兵）、`tutorialAfterAttack`（`strike_queen` 模拟时间暂停）。
   - 道具与能量豆门控：`tutorialAllowedItems()` = `step.items` 或第 2 关按 mode 推导（`shovel → SHOVEL`、`potion → SUPER_POTION`），其余步骤为空数组；`refreshItems` 用 `tutorialAllowsItem(gateId)` 禁用未放行的道具；`refreshBean` 只在第 1 关 `first_strike`（拖车先手）、第 2 关全程、第 3 关 `bean_queen` 显示能量豆，其余训练步骤隐藏。
   - 道具交互沿用通用逻辑：`onGainerTap`（金币人 / 金币人+ 共用一个 `ui.gainerArmed`，3 秒确认窗口）、`onSimpleItemTap`（贪婪之瞳 / 时空爆弹，`ui.itemArmed`）、`onQueenBarrageTap`（420ms 内双击或拖到后身上发动，`fireQueenBarrage` → `PROG.queenBarrageAction`）、`onCartX8Tap`（双击确认或拖到棋盘）。金币人+ 与金币人二选一由 `SH.goldGainerCount(state) >= ECONOMY.GOLD_GAINER_TOTAL_MAX` 统一判定。
@@ -192,7 +197,7 @@ node --test tests/*.test.cjs        # 82 项全过（第一章 31 + 第二章 25
 15. 训练场存档：chapter 0 保留、关卡上限 5、槽位可写可回溯（存储层兼容）；
 16. 训练场第 5 关结束后总进度算通关。
 
-无头 Edge 端到端（本地临时脚本 `training-e2e-v2.cjs`，820×1000 竖屏视口，CDP 真实指针事件；14 个阶段 219 项断言全部通过，0 回退、0 页面脚本错误）：
+无头 Edge 端到端（本地临时脚本 `training-e2e-v2.cjs`，820×1000 竖屏视口，CDP 真实指针事件；14 个阶段 219 项断言全部通过，0 回退、0 页面脚本错误；`tutOverlapReport()` 的遮挡检查同时纳入棋盘 `#battle-canvas` 与可见的提示条 `#battle-message`，即每一步的「浮窗不遮挡控件 / 目标格」断言也覆盖「不遮挡棋盘、不遮挡提示条」）：
 
 1. 标题「经典模式」→ 章节页第一张卡为训练场：「5 关选关直入（无需存档）」「未完成」「进入训练」。
 2. 选关弹窗：标题「训练场 · 新兵营 · 选关」，5 行标题依次为「第 1 关 · 实战演练 … 第 5 关 · 紧急时刻 · 道具」，说明含「无需存档」、不含「新建存档 / 槽位 / 回溯」；「返回章节」关闭弹窗。
@@ -205,3 +210,19 @@ node --test tests/*.test.cjs        # 82 项全过（第一章 31 + 第二章 25
 9. 存档与毕业：此时 `localStorage` 仅 `pvzchess-remake:meta`（`trainingDone === true`），没有任何 `ch0` 键；点「回到选关」回到章节页并直接弹出 5 行选关弹窗，训练场卡显示「已毕业」、按钮「重温训练」、仍标注「5 关选关直入（无需存档）」；「重温训练」再次打开 5 行选关弹窗（无「新建存档」）。
 
 另有独立的浮窗重叠探针（临时脚本 `probe-ui.cjs`）在 1440×900 横屏与 820×1000 竖屏下遍历 9 个关键教学步骤（L3 能量豆→后卡 / 后卡能量点击 / 铲车 / 后·弹幕；L5 金币人+ / 贪婪之瞳 / 先手车击 / 时空爆弹 / 最后一波推车×8），浮窗与兵种卡、道具卡、能量豆、底部操作条、右上角按钮、目标道具的重叠面积均为 0（`hit=0`）。
+
+v1.5 棋盘遮挡专项探针（临时脚本 `probe-occlusion.cjs`，无头 Edge 用 `Emulation.setDeviceMetricsOverride` 固定视口，真实指针事件走完第 2 / 3 关全流程，每一步记录浮窗、棋盘、提示条、操作条矩形与覆盖的棋盘格，并核对画布像素尺寸与 CSS 尺寸一致）：
+
+| 视口 | 第 2 关（11 步） | 第 3 关（14 步） |
+|---|---|---|
+| 1440×900 桌面横屏 | 0 遮挡（常规定位，浮窗在棋盘右侧） | 0 遮挡（常规定位；含兵到 h7 / h8、升变、提示步骤） |
+| 1280×720 桌面横屏 | — | 0 遮挡（常规定位） |
+| 1024×768 平板横屏 | 0 遮挡（常规定位） | 0 遮挡（常规定位） |
+| 844×390 手机横屏 | 0 遮挡（9 步停靠） | 0 遮挡（12 步停靠） |
+| 768×1024 平板竖屏 | 0 遮挡（11 步停靠） | 0 遮挡（14 步停靠） |
+| 414×896 手机竖屏 | — | 0 遮挡（14 步停靠） |
+| 390×844 手机竖屏 | 0 遮挡（11 步停靠，含 `bishop_attack` / `rook_attack`） | 0 遮挡（14 步停靠，含 `queen_barrage`、`promote`） |
+| 375×667 手机竖屏 | 0 遮挡（11 步停靠） | — |
+| 360×640 小屏竖屏 | 0 遮挡（11 步停靠） | 0 遮挡（14 步停靠） |
+
+每个步骤快照均满足：浮窗∩棋盘 = 0、浮窗∩提示条 = 0、浮窗∩底部控件（兵种卡 / 道具卡 / 能量豆 / 操作条）= 0、浮窗∩当前目标格 = 0、浮窗覆盖棋盘格数 = 0、画布 `canvas.width / dpr` 与压缩后的 CSS 尺寸一致（`tutorialSyncCanvasSize` 生效，停靠压缩棋盘后点击 / 拖拽命中正常）、页面脚本错误 0。

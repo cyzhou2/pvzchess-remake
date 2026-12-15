@@ -86,7 +86,8 @@
       energyClicks: 0,
       promoted: false,
       scenePlaced: false,
-      tipPending: null     // 动画 / 回放锁定期间点下的「继续」，解锁后自动推进
+      tipPending: null,    // 动画 / 回放锁定期间点下的「继续」，解锁后自动推进
+      dockMaxH: 0          // 停靠模式下本关已预留过的最大浮窗高度（避免步骤间棋盘反复缩放）
     };
 
     function chapterOf() { return state && state.chapter === 2 ? 2 : 1; }
@@ -132,6 +133,8 @@
       messageEl.textContent = text || '';
       messageEl.className = 'battle-message' + (kind ? ' ' + kind : '');
       void messageEl.offsetWidth;
+      // 提示条换行后高度会变，教学浮窗要让位（停靠模式下重新压缩棋盘）；同步重排，不等下一帧
+      if (tutorialActive()) tutorialPositionBox();
     }
 
     function pushFx(item) {
@@ -781,6 +784,20 @@
 
     function tutorialHideBox() {
       if (TUT.boxEl) TUT.boxEl.classList.add('hidden');
+      tutorialUndock();
+      tutorialSyncCanvasSize();
+    }
+
+    // 停靠 / 退出停靠会改变棋盘的 CSS 尺寸，需立刻同步画布像素尺寸与渲染器缓存，
+    // 否则 cellAtPoint 仍按旧尺寸换算，落点 / 拖拽会算到相邻格甚至界外
+    function tutorialSyncCanvasSize() {
+      if (!canvas || !renderer || !screen || !screen.classList.contains('active')) return;
+      var cr = canvas.getBoundingClientRect();
+      if (cr.width < 2 || cr.height < 2) return;
+      var cssSize = Math.max(120, Math.min(cr.width, cr.height || cr.width));
+      var dpr = global.devicePixelRatio || 1;
+      var want = Math.round(cssSize * dpr);
+      if (canvas.width !== want || canvas.height !== want) renderer.resize();
     }
 
     function tutorialBoxText(step) {
@@ -878,9 +895,15 @@
         return tutorialVisibleRect(speciesBar);
       }
       if (step.cell && canvas) {
+        // 直接按 canvas 当前矩形换算：停靠压缩棋盘后棋盘格坐标会变，不能用渲染器缓存的旧尺寸
         var cr = canvas.getBoundingClientRect();
-        var r = renderer.cellRect(step.cell.row, step.cell.col);
-        return { left: cr.left + r.x, top: cr.top + r.y, right: cr.left + r.x + r.w, bottom: cr.top + r.y + r.h };
+        if (cr.width < 2 || cr.height < 2) return null;
+        var size = Math.max(120, Math.min(cr.width, cr.height || cr.width));
+        var pad = Math.max(8, Math.round(size * 0.02));
+        var cs = (size - pad * 2) / 8;
+        var x = cr.left + pad + (step.cell.col - 1) * cs;
+        var y = cr.top + pad + (8 - step.cell.row) * cs;
+        return { left: x, top: y, right: x + cs, bottom: y + cs };
       }
       return null;
     }
@@ -891,46 +914,117 @@
       return (w > 0 && h > 0) ? w * h : 0;
     }
 
-    // 浮窗定位：锚定目标元素（兵种卡 / 道具 / 能量豆 / 棋盘格），
-    // 依次尝试目标上下左右、整个操作区上下左右与屏幕角落，避开所有操作控件与目标本身。
+    function tutorialUnionRect(list) {
+      var u = null;
+      list.forEach(function (r) {
+        if (!u) { u = { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; return; }
+        u.left = Math.min(u.left, r.left);
+        u.top = Math.min(u.top, r.top);
+        u.right = Math.max(u.right, r.right);
+        u.bottom = Math.max(u.bottom, r.bottom);
+      });
+      return u;
+    }
+
+    // 退出停靠布局（恢复常规棋盘尺寸与浮窗宽度）
+    function tutorialUndock() {
+      if (screen && screen.classList.contains('tut-dock')) {
+        screen.classList.remove('tut-dock');
+        screen.style.removeProperty('--tut-board');
+      }
+      if (TUT.boxEl) TUT.boxEl.classList.remove('tut-dock');
+    }
+
+    // 停靠模式：常规位置全都会压到棋盘或控件时（手机竖屏等窄屏），
+    // 加宽浮窗以减少行数，并用 --tut-board 临时压缩棋盘腾出独立停靠位：
+    // 竖屏停在底部操作区正上方（提示条之下）；横屏停在棋盘列里棋盘与提示条之间。
+    function tutorialDockBox(vw, vh, ctrl, headerRect) {
+      var boxEl = TUT.boxEl;
+      var col = screen.querySelector ? screen.querySelector('.board-col') : null;
+      if (!col || !ctrl || !canvas) return false;
+      boxEl.classList.add('tut-dock');
+      var bw = boxEl.offsetWidth;
+      var bh = boxEl.offsetHeight;
+      var reserveH = Math.max(bh, TUT.dockMaxH || 0);
+      var colRect0 = col.getBoundingClientRect();
+      var portrait = global.matchMedia ? global.matchMedia('(orientation: portrait)').matches : (vh >= vw);
+      var dockBottom;
+      if (portrait) dockBottom = Math.min(ctrl.top, colRect0.bottom) - 6;
+      else dockBottom = colRect0.bottom - 6;
+      var dockTop = Math.max(headerRect ? headerRect.bottom + 4 : 6, dockBottom - reserveH);
+      function contentBottom() {
+        var cR = canvas.getBoundingClientRect();
+        var mR = tutorialVisibleRect(messageEl);
+        return Math.max(cR.bottom, mR ? mR.bottom : cR.bottom);
+      }
+      var canvas0 = canvas.getBoundingClientRect();
+      var boardPx = Math.round(portrait ? canvas0.width : canvas0.height);
+      screen.classList.add('tut-dock');
+      screen.style.setProperty('--tut-board', boardPx + 'px');
+      // 逐步压缩棋盘，直到棋盘（竖屏连同提示条）的底边让出停靠位；下限 96px 防止极端小屏把棋盘压没
+      for (var iter = 0; iter < 4; iter += 1) {
+        var over = contentBottom() - (dockTop - 4);
+        if (over <= 0) break;
+        var next = Math.max(96, Math.floor(boardPx - over));
+        if (next >= boardPx) break;
+        boardPx = next;
+        screen.style.setProperty('--tut-board', boardPx + 'px');
+      }
+      var colRect = col.getBoundingClientRect();
+      var left = Math.max(6, Math.min(vw - bw - 6, colRect.left + colRect.width / 2 - bw / 2));
+      var top = dockBottom - bh;
+      var floorTop = contentBottom() + 4;
+      if (top < floorTop) top = floorTop;
+      top = Math.max(6, Math.min(vh - bh - 6, top));
+      boxEl.style.left = Math.round(left) + 'px';
+      boxEl.style.top = Math.round(top) + 'px';
+      TUT.dockMaxH = reserveH;
+      return true;
+    }
+
+    // 浮窗定位：锚定目标元素（兵种卡 / 道具 / 能量豆 / 棋盘格），依次尝试目标、底部操作区、
+    // 屏幕边缘四周的候选位，避开所有操作控件、棋盘与目标本身；
+    // 找不到零重叠位置时进入停靠模式（压缩棋盘让位）。
     function tutorialPositionBox() {
       if (!TUT.active || !TUT.boxEl || TUT.boxEl.classList.contains('hidden')) return;
       if (!screen || !screen.classList.contains('active')) return;
       var step = tutorialStep();
       if (!step) return;
-      var bw = TUT.boxEl.offsetWidth;
-      var bh = TUT.boxEl.offsetHeight;
+      var boxEl = TUT.boxEl;
+      tutorialUndock();
+      var bw = boxEl.offsetWidth;
+      var bh = boxEl.offsetHeight;
       var vw = global.innerWidth || 800;
       var vh = global.innerHeight || 600;
       var anchor = tutorialAnchorRect(step);
+      var controls = [];
       var obstacles = [];
-      function addObstacle(el) {
+      function addControl(el) {
         var r = tutorialVisibleRect(el);
-        if (r) obstacles.push(r);
+        if (r) { controls.push(r); obstacles.push(r); }
       }
-      addObstacle(beanSlot);
+      addControl(beanSlot);
       if (speciesBar) {
         var speciesTiles = speciesBar.querySelectorAll('.species-tile');
-        for (var s = 0; s < speciesTiles.length; s += 1) addObstacle(speciesTiles[s]);
+        for (var s = 0; s < speciesTiles.length; s += 1) addControl(speciesTiles[s]);
       }
       if (itemBar) {
         var itemTiles = itemBar.querySelectorAll('.item-tile');
-        for (var t = 0; t < itemTiles.length; t += 1) addObstacle(itemTiles[t]);
+        for (var t = 0; t < itemTiles.length; t += 1) addControl(itemTiles[t]);
       }
-      addObstacle(panelEl);
+      addControl(panelEl);
       var topBtns = document.querySelectorAll('.battle-top-right .btn');
-      for (var k = 0; k < topBtns.length; k += 1) addObstacle(topBtns[k]);
-      var ctrl = null;
-      obstacles.forEach(function (r) {
-        if (!ctrl) {
-          ctrl = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        } else {
-          ctrl.left = Math.min(ctrl.left, r.left);
-          ctrl.top = Math.min(ctrl.top, r.top);
-          ctrl.right = Math.max(ctrl.right, r.right);
-          ctrl.bottom = Math.max(ctrl.bottom, r.bottom);
-        }
-      });
+      for (var k = 0; k < topBtns.length; k += 1) {
+        var br = tutorialVisibleRect(topBtns[k]);
+        if (br) obstacles.push(br);
+      }
+      var ctrl = tutorialUnionRect(controls);
+      var msgRect = tutorialVisibleRect(messageEl);
+      if (msgRect) obstacles.push(msgRect);
+      var header = tutorialVisibleRect(screen.querySelector ? screen.querySelector('.battle-top') : null);
+      if (header) obstacles.push(header);
+      var board = tutorialVisibleRect(canvas);
+      if (board) obstacles.push(board);
       if (anchor) obstacles.push(anchor);
       function clampBox(left, top) {
         left = Math.max(6, Math.min(vw - bw - 6, left));
@@ -939,25 +1033,25 @@
       }
       var cands = [];
       function addCand(left, top) { cands.push(clampBox(left, top)); }
-      if (anchor) {
-        var acx = (anchor.left + anchor.right) / 2;
-        var acy = (anchor.top + anchor.bottom) / 2;
-        addCand(acx - bw / 2, anchor.top - bh - 10);
-        addCand(acx - bw / 2, anchor.bottom + 10);
-        addCand(anchor.left - bw - 10, acy - bh / 2);
-        addCand(anchor.right + 10, acy - bh / 2);
+      function addAround(r, gap) {
+        var cx = (r.left + r.right) / 2;
+        var cy = (r.top + r.bottom) / 2;
+        addCand(cx - bw / 2, r.top - bh - gap);
+        addCand(cx - bw / 2, r.bottom + gap);
+        addCand(r.left - bw - gap, cy - bh / 2);
+        addCand(r.right + gap, cy - bh / 2);
+        addCand(r.left, r.top - bh - gap);
+        addCand(r.right - bw, r.top - bh - gap);
+        addCand(r.left, r.bottom + gap);
+        addCand(r.right - bw, r.bottom + gap);
+        addCand(r.left - bw - gap, r.top);
+        addCand(r.right + gap, r.top);
+        addCand(r.left - bw - gap, r.bottom - bh);
+        addCand(r.right + gap, r.bottom - bh);
       }
-      if (ctrl) {
-        var ccx = (ctrl.left + ctrl.right) / 2;
-        addCand(ccx - bw / 2, ctrl.top - bh - 10);
-        addCand(ccx - bw / 2, ctrl.bottom + 10);
-        addCand(ctrl.right + 10, ctrl.top);
-        addCand(ctrl.left - bw - 10, ctrl.top);
-      }
-      addCand(vw / 2 - bw / 2, 12);
-      addCand(vw / 2 - bw / 2, vh - bh - 12);
-      addCand(12, vh / 2 - bh / 2);
-      addCand(vw - bw - 12, vh / 2 - bh / 2);
+      if (anchor) addAround(anchor, 10);
+      if (ctrl) addAround(ctrl, 10);
+      addAround({ left: 0, top: 0, right: vw, bottom: vh }, 12);
       var best = null;
       var bestArea = Infinity;
       for (var i = 0; i < cands.length; i += 1) {
@@ -967,9 +1061,20 @@
         if (area < 1) { best = c; bestArea = 0; break; }
         if (area < bestArea) { bestArea = area; best = c; }
       }
+      if (bestArea === 0 && best) {
+        boxEl.style.left = Math.round(best.left) + 'px';
+        boxEl.style.top = Math.round(best.top) + 'px';
+        tutorialSyncCanvasSize();
+        return;
+      }
+      if (tutorialDockBox(vw, vh, ctrl, header)) {
+        tutorialSyncCanvasSize();
+        return;
+      }
       if (!best) best = clampBox(vw / 2 - bw / 2, 80);
-      TUT.boxEl.style.left = Math.round(best.left) + 'px';
-      TUT.boxEl.style.top = Math.round(best.top) + 'px';
+      boxEl.style.left = Math.round(best.left) + 'px';
+      boxEl.style.top = Math.round(best.top) + 'px';
+      tutorialSyncCanvasSize();
     }
 
     function tutorialApplyStep() {
@@ -1037,6 +1142,7 @@
       TUT.scenePlaced = false;
       TUT.group2Spawned = false;
       TUT.tipPending = null;
+      TUT.dockMaxH = 0;
       lastTapInfo = null;
       if (ui) {
         ui.locked = false;
@@ -1060,6 +1166,7 @@
       TUT.scenePlaced = false;
       TUT.group2Spawned = false;
       TUT.tipPending = null;
+      TUT.dockMaxH = 0;
       tutorialHideBox();
     }
 
@@ -5756,7 +5863,10 @@
 
     global.addEventListener('resize', function () {
       if (rafId) renderer.resize();
-      if (tutorialActive()) tutorialPositionSoon();
+      if (tutorialActive()) {
+        TUT.dockMaxH = 0;
+        tutorialPositionSoon();
+      }
     });
     if (global.ResizeObserver) {
       var ro = new global.ResizeObserver(function () { if (rafId) renderer.resize(); });
