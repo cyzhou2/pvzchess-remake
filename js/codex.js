@@ -746,7 +746,7 @@
         row.appendChild(h('span', 'cdt-cell cdt-lv', t.label));
         row.appendChild(h('span', 'cdt-cell cdt-stat c-atk', fmt(z.attack)));
         row.appendChild(h('span', 'cdt-cell cdt-stat c-hp', fmt(z.hp)));
-        row.appendChild(h('span', 'cdt-cell cdt-stat c-iq', (z.iqBase || 0) + '% / ' + (z.iqPrestige || 0)));
+        row.appendChild(h('span', 'cdt-cell cdt-stat c-iq', (z.iqBase || 0) + '% / ' + (z.iqPrestige || 0) + '%'));
         row.appendChild(h('span', 'cdt-cell c-move', MOVE_LABEL[z.move] || z.move || '—'));
         row.appendChild(h('span', 'cdt-cell cdt-func c-trait', t.trait));
         table.appendChild(row);
