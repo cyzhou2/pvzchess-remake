@@ -8,6 +8,7 @@
     var audio = PVZ.createAudio({ muted: meta.muted });
     var battle = null;
     var menus = null;
+    var codex = null;
     var current = null;
 
     function showScreen(name) {
@@ -18,12 +19,13 @@
       if (target) target.classList.add('active');
       current = name;
       if (name === 'battle' && battle) battle.show();
-      // 标题 / 章节 / 占位页沿用第一章 BGM；战斗内由 battle 按章节切换
-      if (name === 'title' || name === 'chapters' || name === 'placeholder') {
+      // 标题 / 章节 / 图鉴 / 占位页沿用第一章 BGM；战斗内由 battle 按章节切换
+      if (name === 'title' || name === 'chapters' || name === 'codex' || name === 'placeholder') {
         if (audio && audio.startBgm) audio.startBgm(1);
       }
       if (name === 'title' && menus) menus.refreshTitle();
       if (name === 'chapters' && menus) menus.refreshChapters();
+      if (name === 'codex' && codex) codex.open();
     }
 
     battle = PVZ.createBattle({
@@ -31,6 +33,8 @@
       onExit: function () { showScreen('chapters'); },
       onOpenTrainingSelect: function () { if (menus) menus.openTrainingLevels(); }
     });
+
+    codex = PVZ.createCodex({ audio: audio, showScreen: showScreen });
 
     menus = PVZ.createMenus({
       audio: audio,

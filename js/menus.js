@@ -28,7 +28,8 @@
     // —— 音效按钮 ——
     var soundButtons = [
       document.getElementById('btn-title-sound'),
-      document.getElementById('btn-chapters-sound')
+      document.getElementById('btn-chapters-sound'),
+      document.getElementById('btn-codex-sound')
     ].filter(Boolean);
 
     function updateSoundUI() {
@@ -391,6 +392,12 @@
     if (btnEndless) btnEndless.addEventListener('click', function () {
       sfx('click');
       showPlaceholder('无尽模式', '无尽生存模式内容制作中，敬请期待！', '♾', 'title');
+    });
+
+    var btnTitleCodex = document.getElementById('btn-title-codex');
+    if (btnTitleCodex) btnTitleCodex.addEventListener('click', function () {
+      sfx('click');
+      showScreen('codex');
     });
 
     var btnTitleHelp = document.getElementById('btn-title-help');

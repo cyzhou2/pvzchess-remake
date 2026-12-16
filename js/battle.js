@@ -935,6 +935,26 @@
       if (TUT.boxEl) TUT.boxEl.classList.remove('tut-dock');
     }
 
+    // 底部操作控件（能量豆槽 / 兵种卡 / 道具 / 操作条）的可见外接矩形
+    function tutorialControlsRect() {
+      var list = [];
+      function add(el) {
+        var r = tutorialVisibleRect(el);
+        if (r) list.push(r);
+      }
+      add(beanSlot);
+      if (speciesBar) {
+        var tiles = speciesBar.querySelectorAll('.species-tile');
+        for (var s = 0; s < tiles.length; s += 1) add(tiles[s]);
+      }
+      if (itemBar) {
+        var items = itemBar.querySelectorAll('.item-tile');
+        for (var t = 0; t < items.length; t += 1) add(items[t]);
+      }
+      add(panelEl);
+      return tutorialUnionRect(list);
+    }
+
     // 停靠模式：常规位置全都会压到棋盘或控件时（手机竖屏等窄屏），
     // 加宽浮窗以减少行数，并用 --tut-board 临时压缩棋盘腾出独立停靠位：
     // 竖屏停在底部操作区正上方（提示条之下）；横屏停在棋盘列里棋盘与提示条之间。
@@ -942,25 +962,29 @@
       var boxEl = TUT.boxEl;
       var col = screen.querySelector ? screen.querySelector('.board-col') : null;
       if (!col || !ctrl || !canvas) return false;
+      var portrait = global.matchMedia ? global.matchMedia('(orientation: portrait)').matches : (vh >= vw);
+      var canvas0 = canvas.getBoundingClientRect();
+      var boardPx = Math.round(portrait ? canvas0.width : canvas0.height);
       boxEl.classList.add('tut-dock');
+      screen.classList.add('tut-dock');
+      screen.style.setProperty('--tut-board', boardPx + 'px');
+      // 加停靠类后短屏会压缩提示条与底部控制区：必须按压缩后的真实布局重新量测停靠边界，
+      // 否则仍按压缩前的位置预留，多出来的空间就无法还给棋盘
       var bw = boxEl.offsetWidth;
       var bh = boxEl.offsetHeight;
       var reserveH = Math.max(bh, TUT.dockMaxH || 0);
+      var headerNow = tutorialVisibleRect(screen.querySelector ? screen.querySelector('.battle-top') : null) || headerRect;
+      var ctrlNow = tutorialControlsRect() || ctrl;
       var colRect0 = col.getBoundingClientRect();
-      var portrait = global.matchMedia ? global.matchMedia('(orientation: portrait)').matches : (vh >= vw);
       var dockBottom;
-      if (portrait) dockBottom = Math.min(ctrl.top, colRect0.bottom) - 6;
+      if (portrait) dockBottom = Math.min(ctrlNow.top, colRect0.bottom) - 6;
       else dockBottom = colRect0.bottom - 6;
-      var dockTop = Math.max(headerRect ? headerRect.bottom + 4 : 6, dockBottom - reserveH);
+      var dockTop = Math.max(headerNow ? headerNow.bottom + 4 : 6, dockBottom - reserveH);
       function contentBottom() {
         var cR = canvas.getBoundingClientRect();
         var mR = tutorialVisibleRect(messageEl);
         return Math.max(cR.bottom, mR ? mR.bottom : cR.bottom);
       }
-      var canvas0 = canvas.getBoundingClientRect();
-      var boardPx = Math.round(portrait ? canvas0.width : canvas0.height);
-      screen.classList.add('tut-dock');
-      screen.style.setProperty('--tut-board', boardPx + 'px');
       // 逐步压缩棋盘，直到棋盘（竖屏连同提示条）的底边让出停靠位；下限 96px 防止极端小屏把棋盘压没
       for (var iter = 0; iter < 4; iter += 1) {
         var over = contentBottom() - (dockTop - 4);

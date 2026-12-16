@@ -38,6 +38,7 @@
         <div class="title-menu">
           <button id="btn-mode-20day" class="btn title-btn" type="button">经典模式</button>
           <button id="btn-mode-endless" class="btn title-btn" type="button">无尽模式<span class="btn-tag">敬请期待</span></button>
+          <button id="btn-title-codex" class="btn title-btn sub" type="button">图鉴</button>
           <button id="btn-title-help" class="btn title-btn sub" type="button">玩法教程</button>
         </div>
         <p class="title-progress" id="title-progress">最高到达：第 1 天</p>
@@ -59,6 +60,21 @@
         </header>
         <p class="chapters-sub" id="chapters-sub"></p>
         <div id="chapter-cards" class="chapter-cards"></div>
+      </div>
+    </section>
+
+    <!-- 图鉴 -->
+    <section id="screen-codex" class="screen">
+      <div class="codex-wrap">
+        <header class="codex-head">
+          <button id="btn-codex-back" class="btn icon-btn" type="button">← 主菜单</button>
+          <h1>图鉴</h1>
+          <button id="btn-codex-sound" class="btn icon-btn" type="button">音效：开</button>
+        </header>
+        <div id="codex-chapter-tabs" class="codex-tabs codex-chapter-tabs"></div>
+        <div id="codex-cat-tabs" class="codex-tabs codex-cat-tabs"></div>
+        <p class="codex-sub" id="codex-sub"></p>
+        <div id="codex-body" class="codex-body"></div>
       </div>
     </section>
 
@@ -121,6 +137,7 @@
   <script src="js/render.js"></script>
   <script src="js/replay.js"></script>
   <script src="js/battle.js"></script>
+  <script src="js/codex.js"></script>
   <script src="js/menus.js"></script>
   <script src="js/main.js"></script>
 </body>
