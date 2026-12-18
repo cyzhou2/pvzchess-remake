@@ -109,10 +109,22 @@
       });
     }
 
+    // 被击败的植物原地变异（config.js DEFEATED_PLANT_MUTATES）
+    function spawnMutants(list) {
+      (list || []).forEach(function (sp) {
+        if (!sp || cloneMap[sp.id]) return;
+        var clone = makeClone(sp);
+        viewBoard[sp.row][sp.col] = clone;
+        cloneMap[sp.id] = clone;
+        pushFx({ type: 'ring', row: sp.row, col: sp.col, color: '#8be06a' });
+        pushFx({ type: 'float', row: sp.row, col: sp.col, text: '变异！', color: '#b6ff8a' });
+      });
+    }
+
     function onAttackEvent(e, instant) {
       var who = UI.kindLabel(e.kind);
       var tLabel = UI.kindLabel(e.targetKind);
-      var text = who + ' 攻击 ' + tLabel + '（-' + fmt(e.damage) + '）' + (e.killed ? ' · 击杀' : '');
+      var text = who + ' 攻击 ' + tLabel + '（-' + fmt(e.damage) + '）' + (e.killed ? ' · 击杀' : '') + (e.mutated ? ' · 变异！' : '');
       setMessage(text, e.killed ? 'warn' : 'info');
       pushFx({
         type: 'beam',
@@ -136,6 +148,7 @@
           target.flashUntil = now() + 180;
           pushFx({ type: 'float', row: e.target.row, col: e.target.col, text: '-' + fmt(e.damage), color: '#ffb199' });
         }
+        if (e.mutated) spawnMutants([e.mutated]);
         return wait(instant ? 0 : 340);
       });
     }
@@ -170,6 +183,7 @@
               pushFx({ type: 'ring', row: s.row, col: s.col, color: '#d44cff' });
               pushFx({ type: 'float', row: s.row, col: s.col, text: '碾杀', color: '#e170ff' });
             });
+            if (step.mutated && step.mutated.length) spawnMutants(step.mutated);
             if (step.slain && step.slain.length) {
               if (audio) audio.play('slay');
               pushFx({ type: 'shake' });

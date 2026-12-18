@@ -56,14 +56,16 @@
     state.chapterState.boss = { wavesSummoned: 0, transformed: false };
   }
 
-  function summonBag() {
+  function bagFrom(counts) {
     var bag = [];
-    for (var i = 0; i < 8; i += 1) bag.push(KIND.ZOMBIE_CREW2);
-    for (var k = 0; k < 2; k += 1) bag.push(KIND.ZOMBIE_SABER2);
-    for (var b = 0; b < 2; b += 1) bag.push(KIND.ZOMBIE_GUNNER2);
-    for (var r = 0; r < 2; r += 1) bag.push(KIND.ZOMBIE_GUARD2);
-    bag.push(KIND.ZOMBIE_QM);
+    Object.keys(counts).forEach(function (kind) {
+      for (var i = 0; i < counts[kind]; i += 1) bag.push(kind);
+    });
     return bag;
+  }
+
+  function summonBag() {
+    return bagFrom(D.CONFIG.BOSS_CH2.SUMMON_BAG);
   }
 
   function transformBoss(state, removedBoss) {
@@ -79,11 +81,9 @@
     st.transformed = true;
     st.wavesSummoned = st.wavesSummoned || 0;
 
-    var kinds = [];
-    for (var i = 0; i < 8; i += 1) kinds.push(KIND.ZOMBIE_CREW2);
-    kinds.push(KIND.ZOMBIE_SABER2);
-    kinds.push(KIND.ZOMBIE_GUNNER2);
-    var cells = emptyCells(state.board, [6, 7, 8]);
+    var bossCfg = D.CONFIG.BOSS_CH2;
+    var kinds = bagFrom(bossCfg.TRANSFORM_SPAWN);
+    var cells = emptyCells(state.board, bossCfg.TRANSFORM_ROWS);
     var spawned = [];
     for (var j = 0; j < kinds.length && j < cells.length; j += 1) {
       var piece = B.createPiece({
@@ -178,7 +178,7 @@
     return null;
   }
 
-  // 僵尸在陷阱格出生：普通僵尸即死，船长扣 15 血
+  // 僵尸在陷阱格出生：普通僵尸即死，船长扣 1/3 最大生命
   function handleSpawnTrap(state) {
     var trap = state.chapterState && state.chapterState.trap;
     if (!trap) return null;
@@ -236,6 +236,19 @@
     return { action: 'trap', kind: zombie.kind, at: { row: zombie.row, col: zombie.col }, greedyReward: reward };
   }
 
+  // 友伤：己方植物移动踩中陷阱 -> 植物被处决、陷阱消耗
+  function triggerTrapOnPlant(state, piece) {
+    var trap = state.chapterState && state.chapterState.trap;
+    if (!trap || !piece || piece.owner !== OWNER.PLANT) return null;
+    if (piece.row !== trap.row || piece.col !== trap.col) return null;
+    if (B.getCell(state.board, piece.row, piece.col) === piece) {
+      B.setCell(state.board, piece.row, piece.col, null);
+    }
+    state.chapterState.trap = null;
+    state.log.push({ text: '友伤：地板陷阱处决了 ' + (D.KIND_LABEL[piece.kind] || piece.kind) });
+    return { action: 'trap_ally', kind: piece.kind, at: { row: trap.row, col: trap.col } };
+  }
+
   var API = {
     findBoss: findBoss,
     ensureState: ensureState,
@@ -246,7 +259,8 @@
     actBoss: actBoss,
     afterDamage: afterDamage,
     handleSpawnTrap: handleSpawnTrap,
-    triggerTrapOnZombie: triggerTrapOnZombie
+    triggerTrapOnZombie: triggerTrapOnZombie,
+    triggerTrapOnPlant: triggerTrapOnPlant
   };
 
   global.PVZ = global.PVZ || {};

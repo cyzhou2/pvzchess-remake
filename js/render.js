@@ -627,11 +627,15 @@
       ctx.setLineDash([]);
 
       var isKing = g.kind === D.KIND.KING;
+      var isTrap = g.kind === 'TRAP';
       var r = cs * (isKing ? 0.4 : 0.35);
       var grd = ctx.createRadialGradient(c.x - r * 0.35, c.y - r * 0.4, r * 0.2, c.x, c.y, r);
       if (isKing) {
         grd.addColorStop(0, COLORS.kingFill1);
         grd.addColorStop(1, COLORS.kingFill2);
+      } else if (isTrap) {
+        grd.addColorStop(0, '#e8d4ff');
+        grd.addColorStop(1, '#7d4bc0');
       } else {
         grd.addColorStop(0, COLORS.plantFill1);
         grd.addColorStop(1, COLORS.plantFill2);
@@ -641,14 +645,14 @@
       ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
       ctx.fillStyle = grd;
       ctx.fill();
-      ctx.strokeStyle = valid ? COLORS.plantStroke : 'rgba(180,40,30,0.9)';
+      ctx.strokeStyle = valid ? (isTrap ? 'rgba(150,90,220,0.95)' : COLORS.plantStroke) : 'rgba(180,40,30,0.9)';
       ctx.lineWidth = Math.max(1.5, cs * 0.03);
       ctx.stroke();
-      ctx.fillStyle = isKing ? COLORS.kingGlyph : COLORS.plantGlyph;
+      ctx.fillStyle = isKing ? COLORS.kingGlyph : (isTrap ? '#f1e3ff' : COLORS.plantGlyph);
       ctx.font = Math.round(cs * (isKing ? 0.52 : 0.46)) + 'px "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(D.GLYPH[g.kind], c.x, c.y + cs * 0.02);
+      ctx.fillText(g.glyph || D.GLYPH[g.kind], c.x, c.y + cs * 0.02);
       ctx.restore();
     }
 

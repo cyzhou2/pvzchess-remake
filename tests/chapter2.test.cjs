@@ -81,7 +81,10 @@ test('第二章配置：4300 金币、20 天、植物数值与目标数', () => 
   assert.deepStrictEqual(D.targetCounts(2, K.PAWN), [1, 2, 3, 3]);
   assert.deepStrictEqual(D.targetCounts(2, K.KNIGHT), [1, 1, 1, 1]);
   assert.deepStrictEqual(D.pawnAttackDirs(2, 1), [[1, -1], [1, 0], [1, 1]]);
-  assert.strictEqual(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE, 150);
+  assert.strictEqual(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE, 300);
+  assert.strictEqual(D.CH2_ECONOMY.BOSS_SUMMON_COST, 150);
+  assert.strictEqual(D.ZOMBIES[K.ZOMBIE_CAPTAIN].hp, 900);
+  assert.strictEqual(D.ZOMBIES[K.ZOMBIE_KING].hp, 400);
   assert.strictEqual(D.CH2_ECONOMY.STEEL_ARM_REFUND, undefined);
   assert.strictEqual(D.CH2_ITEMS.STEEL_ARM.cost, 250);
   assert.strictEqual(D.CH2_ITEMS.SUPER_POTION.cost, 700);
@@ -229,39 +232,169 @@ test('第二章钢铁之臂：最多 2 个、王后不可、铲除不退还装�
   assert.strictEqual(pawn2.armored, true);
 });
 
-test('第二章陷阱：随机布置、不可重复、踩中即死、船长 -15', () => {
+test('第二章陷阱：点选 / 拖到全盘空格购买、最多 1 个、踩中即死、船长 -30', () => {
   const s = ch2State();
   s.gold = 100000;
-  const res = SH.buyItem(s, 'TRAP');
-  assert.strictEqual(res.price, 200);
-  assert.ok(res.trap.row >= 6 && res.trap.row <= 8);
-  assert.deepStrictEqual(s.chapterState.trap, res.trap);
-  throwsReason(() => SH.buyItem(s, 'TRAP'), 'trap_already_active');
+  put(s, K.ZOMBIE_CREW, 6, 1);
+  put(s, K.PAWN, 2, 1);
+  throwsReason(() => SH.buyItem(s, 'TRAP'), 'trap_cell_invalid');
+  throwsReason(() => SH.buyItem(s, 'TRAP', { row: 6, col: 1 }), 'trap_cell_invalid');
+  throwsReason(() => SH.buyItem(s, 'TRAP', { row: 2, col: 1 }), 'trap_cell_invalid');
+  throwsReason(() => SH.buyItem(s, 'TRAP', { row: 9, col: 1 }), 'trap_cell_invalid');
+  assert.strictEqual(s.chapterState.trap, null);
+  assert.strictEqual(s.gold, 100000);
 
-  const crew = put(s, K.ZOMBIE_CREW, res.trap.row, res.trap.col);
+  const res = SH.buyItem(s, 'TRAP', { row: 3, col: 4 });
+  assert.strictEqual(res.price, 200);
+  assert.deepStrictEqual(res.trap, { row: 3, col: 4 });
+  assert.deepStrictEqual(s.chapterState.trap, { row: 3, col: 4 });
+  assert.strictEqual(s.gold, 99800);
+  assert.strictEqual(SH.trapAt(s, 3, 4), true);
+  assert.strictEqual(SH.trapAt(s, 3, 3), false);
+  throwsReason(() => SH.buyItem(s, 'TRAP', { row: 7, col: 7 }), 'trap_already_active');
+  assert.strictEqual(s.gold, 99800);
+
+  const crew = put(s, K.ZOMBIE_CREW, 3, 4);
   const trip = BOSS.triggerTrapOnZombie(s, crew);
   assert.strictEqual(trip.action, 'trap');
   assert.strictEqual(s.chapterState.trap, null);
   assert.strictEqual(s.stats.kills, 1);
-  assert.strictEqual(B.getCell(s.board, res.trap.row, res.trap.col), null);
-  SH.buyItem(s, 'TRAP');
+  assert.strictEqual(B.getCell(s.board, 3, 4), null);
 
+  // 全盘 1–8 行任意空格都可布置：第 1 行、第 8 行
+  SH.buyItem(s, 'TRAP', { row: 1, col: 8 });
+  assert.deepStrictEqual(s.chapterState.trap, { row: 1, col: 8 });
+  BOSS.triggerTrapOnZombie(s, put(s, K.ZOMBIE_CREW, 1, 8));
+  assert.strictEqual(s.chapterState.trap, null);
+  SH.buyItem(s, 'TRAP', { row: 8, col: 8 });
+  assert.deepStrictEqual(s.chapterState.trap, { row: 8, col: 8 });
+
+  // 第 20 天：船长所在格不能买陷阱；已在船长脚下的陷阱 -30 血（1/3 最大生命）、随后变身判定
   const bossState = ch2State(20);
   BOSS.initForLevel(bossState);
   const boss = put(bossState, K.ZOMBIE_CAPTAIN, 8, 5);
+  throwsReason(() => SH.buyItem(bossState, 'TRAP', { row: 8, col: 5 }), 'trap_cell_invalid');
+  assert.strictEqual(bossState.chapterState.trap, null);
   bossState.chapterState.trap = { row: 8, col: 5 };
   const trapBoss = BOSS.triggerTrapOnZombie(bossState, boss);
   assert.strictEqual(trapBoss.action, 'trap_boss');
-  assert.strictEqual(boss.hp, 300);
+  assert.strictEqual(trapBoss.damage, 300);
+  assert.strictEqual(boss.hp, 600);
   assert.strictEqual(bossState.chapterState.trap, null);
 
   bossState.chapterState.trap = { row: 8, col: 5 };
-  boss.hp = 150;
+  boss.hp = 300;
   const trapTransform = BOSS.triggerTrapOnZombie(bossState, boss);
   assert.strictEqual(trapTransform.transformed, true);
   assert.ok(trapTransform.transformEvent);
   assert.strictEqual(BOSS.findBoss(bossState.board), null);
   assert.strictEqual(BOSS.countNonBossZombies(bossState), 10);
+});
+
+test('第二章陷阱：已有陷阱的格子不能种植 / 移动 / 升变落子', () => {
+  const s = ch2State();
+  s.gold = 100000;
+  s.chapterState.trap = { row: 2, col: 2 };
+  throwsReason(() => SH.buyAndPlacePlant(s, K.PAWN, 2, 2), 'trap_cell_blocked');
+  throwsReason(() => SH.buyAndPlacePlant(s, K.KNIGHT, 2, 2), 'trap_cell_blocked');
+  assert.strictEqual(s.gold, 100000);
+  assert.strictEqual(B.getCell(s.board, 2, 2), null);
+
+  const knight = put(s, K.KNIGHT, 3, 3);
+  throwsReason(() => SH.relocatePlant(s, { row: 3, col: 3 }, { row: 2, col: 2 }), 'trap_cell_blocked');
+  assert.strictEqual(B.getCell(s.board, 3, 3), knight);
+  assert.strictEqual(B.getCell(s.board, 2, 2), null);
+  assert.deepStrictEqual(s.chapterState.trap, { row: 2, col: 2 });
+
+  const s2 = ch2State();
+  ST.placeKing(s2, 1, 1);
+  s2.chapterState.trap = { row: 3, col: 3 };
+  const pawn = put(s2, K.PAWN, 8, 1, { level: 4 });
+  throwsReason(() => PROG.finishPromotion(s2, pawn, K.KNIGHT, { row: 3, col: 3 }), 'trap_cell_blocked');
+  assert.strictEqual(B.getCell(s2.board, 8, 1), pawn);
+  assert.strictEqual(B.getCell(s2.board, 3, 3), null);
+  assert.deepStrictEqual(s2.chapterState.trap, { row: 3, col: 3 });
+});
+
+test('第二章陷阱友伤：植物移动踩中陷阱被处决（马 / 到第 8 行的兵不升变）', () => {
+  const s = ch2State();
+  ST.placeKing(s, 1, 1);
+  s.species.level[K.KNIGHT] = 2;
+  const knight = put(s, K.KNIGHT, 4, 4, { level: 2 });
+  put(s, K.ZOMBIE_CREW, 8, 8);
+  s.chapterState.trap = { row: 3, col: 6 };
+  s.phase = D.PHASE.PLAYER_TURN;
+  s.playerActed = false;
+  const res = PROG.playerMoveAction(s, { row: 4, col: 4 }, { row: 3, col: 6 });
+  assert.deepStrictEqual(res, {
+    needsPromotion: null,
+    ended: false,
+    timePaused: false,
+    trapAlly: { action: 'trap_ally', kind: K.KNIGHT, at: { row: 3, col: 6 } }
+  });
+  assert.strictEqual(B.getCell(s.board, 4, 4), null);
+  assert.strictEqual(B.getCell(s.board, 3, 6), null);
+  assert.strictEqual(knight.row, 3);
+  assert.strictEqual(s.chapterState.trap, null);
+  assert.strictEqual(s.stats.kills, 0);
+  assert.strictEqual(s.phase, D.PHASE.ZOMBIE_TURN);
+
+  const s2 = ch2State();
+  ST.placeKing(s2, 1, 1);
+  s2.species.level[K.PAWN] = 4;
+  const pawn = put(s2, K.PAWN, 7, 3, { level: 4 });
+  put(s2, K.ZOMBIE_CREW, 6, 8);
+  s2.chapterState.trap = { row: 8, col: 3 };
+  s2.phase = D.PHASE.PLAYER_TURN;
+  s2.playerActed = false;
+  const res2 = PROG.playerMoveAction(s2, { row: 7, col: 3 }, { row: 8, col: 3 });
+  assert.strictEqual(res2.needsPromotion, null);
+  assert.deepStrictEqual(res2.trapAlly, { action: 'trap_ally', kind: K.PAWN, at: { row: 8, col: 3 } });
+  assert.strictEqual(res2.ended, false);
+  assert.strictEqual(B.getCell(s2.board, 8, 3), null);
+  assert.strictEqual(pawn.row, 8);
+  assert.strictEqual(s2.chapterState.trap, null);
+  assert.strictEqual(BOSS.countNonBossZombies(s2), 1);
+  assert.strictEqual(s2.phase, D.PHASE.ZOMBIE_TURN);
+});
+
+test('第二章陷阱友伤：象后坐落到陷阱格被处决，攻击本身照常结算', () => {
+  const s = ch2State();
+  ST.placeKing(s, 1, 1);
+  const bishop = put(s, K.BISHOP, 4, 4);
+  const guard = put(s, K.ZOMBIE_GUARD, 6, 6);
+  s.chapterState.trap = { row: 3, col: 3 };
+  s.phase = D.PHASE.PLAYER_TURN;
+  s.playerActed = false;
+  const res = PROG.playerAttackAction(s, { row: 4, col: 4 }, [{ row: 6, col: 6 }]);
+  assert.deepStrictEqual(res.trapAlly, { action: 'trap_ally', kind: K.BISHOP, at: { row: 3, col: 3 } });
+  assert.strictEqual(res.killed.length, 0);
+  assert.strictEqual(res.ended, false);
+  assert.strictEqual(res.extraTurn, false);
+  assert.strictEqual(guard.hp, 5);
+  assert.ok(res.events.some((e) => e.type === 'recoil_move' && e.to.row === 3 && e.to.col === 3));
+  assert.strictEqual(B.getCell(s.board, 4, 4), null);
+  assert.strictEqual(B.getCell(s.board, 3, 3), null);
+  assert.strictEqual(bishop.row, 3);
+  assert.strictEqual(bishop.col, 3);
+  assert.strictEqual(s.chapterState.trap, null);
+  assert.strictEqual(s.phase, D.PHASE.ZOMBIE_TURN);
+});
+
+test('第二章陷阱跨天保留：第 19 天放在 e8，第 20 天船长现身立即受 1/3 伤害', () => {
+  const s = ch2State(19);
+  ST.placeKing(s, 1, 1);
+  s.chapterState.trap = { row: 8, col: 5 };
+  s.phase = D.PHASE.WON;
+  s.result = 'WAVE_CLEARED';
+  PROG.advanceToNextLevel(s);
+  assert.strictEqual(s.level, 20);
+  const boss = BOSS.findBoss(s.board);
+  assert.ok(boss);
+  assert.deepStrictEqual({ row: boss.row, col: boss.col }, { row: 8, col: 5 });
+  assert.strictEqual(boss.hp, 600);
+  assert.strictEqual(s.chapterState.trap, null);
+  assert.deepStrictEqual(s.chapterState.boss, { wavesSummoned: 0, transformed: false });
 });
 
 test('第二章金币人、满级药水（可对王）', () => {
@@ -652,7 +785,7 @@ test('第二章船长：当前波清空前不召唤，6 波后变身 8 兵 1 马
   const wave1 = BOSS.actBoss(s, fixedRand(0));
   assert.strictEqual(wave1[0].action, 'boss_summon');
   assert.strictEqual(wave1[0].spawned.length, 6);
-  assert.strictEqual(wave1[0].hpAfter, 375);
+  assert.strictEqual(wave1[0].hpAfter, 750);
   assert.strictEqual(BOSS.countNonBossZombies(s), 6);
   assert.deepStrictEqual(BOSS.actBoss(s, fixedRand(0)), []);
 
@@ -665,7 +798,7 @@ test('第二章船长：当前波清空前不召唤，6 波后变身 8 兵 1 马
     clearNonBoss();
     const evts = BOSS.summonWave(s, fixedRand(0));
     assert.strictEqual(evts[0].action, 'boss_summon');
-    assert.strictEqual(evts[0].hpAfter, 450 - 75 * wave);
+    assert.strictEqual(evts[0].hpAfter, 900 - 150 * wave);
   }
   clearNonBoss();
   const finalEvts = BOSS.summonWave(s, fixedRand(0));

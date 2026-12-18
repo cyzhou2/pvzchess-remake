@@ -2276,6 +2276,9 @@
         var ok = hover.row >= D.PLANT_ROW_MIN && hover.row <= D.PLANT_ROW_MAX && !cell;
         return { row: hover.row, col: hover.col, kind: KIND.KING, valid: ok };
       }
+      if (ui.mode === 'TRAP' || (ui.dragItem && ui.dragItem.id === 'TRAP')) {
+        return { row: hover.row, col: hover.col, kind: 'TRAP', glyph: GHOST_GLYPH.TRAP, valid: !cell };
+      }
       if (ui.mode === 'PLACE_PLANT' && ui.pendingKind) {
         return { row: hover.row, col: hover.col, kind: ui.pendingKind, valid: inList(ui.placeHints, hover) };
       }
@@ -2287,6 +2290,7 @@
         if (!dp) return null;
         if (hover.row === ui.dragPlant.from.row && hover.col === ui.dragPlant.from.col) return null;
         var okCell = !B.getCell(state.board, hover.row, hover.col) &&
+          !SH.trapAt(state, hover.row, hover.col) &&
           hover.row >= D.PLANT_ROW_MIN && hover.row <= D.PLANT_ROW_MAX &&
           (dp.kind !== KIND.PAWN || hover.row === D.PAWN_PLANT_ROW);
         return { row: hover.row, col: hover.col, kind: dp.kind, valid: okCell };
@@ -2308,7 +2312,7 @@
       return null;
     }
 
-    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚', STEEL_ARM: '⛨', QUEEN_BARRAGE: '✹' };
+    var GHOST_GLYPH = { CART: '☄', SHOVEL: '⛏', POTION_KIND: '✚', STEEL_ARM: '⛨', QUEEN_BARRAGE: '✹', TRAP: '⌗' };
 
     function cursorGhostGlyph() {
       if (!state || !ui) return null;
@@ -2322,6 +2326,7 @@
         if (ui.dragItem.id === 'CART_X8') return '☄☄';
         if (ui.dragItem.id === 'STEEL_ARM') return '⛨';
         if (ui.dragItem.id === 'QUEEN_BARRAGE') return '✹';
+        if (ui.dragItem.id === 'TRAP') return GHOST_GLYPH.TRAP;
         return '☄';
       }
       if (ui.dragKind) return D.GLYPH[ui.dragKind.kind];
@@ -3133,8 +3138,13 @@
         });
         var trap = state.chapterState && state.chapterState.trap;
         addTile('⌗', '地板陷阱', trap ? '已布置' : items.TRAP.cost, {
+          item: 'TRAP',
+          armed: ui.mode === 'TRAP',
           disabled: !!trap || state.gold < items.TRAP.cost,
-          onClick: buyTrap
+          onClick: function () {
+            if (ui.mode === 'TRAP') cancelMode();
+            else armTrapMode();
+          }
         });
         var armFull = SH.steelArmCount(state) >= D.CH2_ECONOMY.STEEL_ARM_MAX;
         addTile('⛨', '钢铁之臂', armFull ? '已满' : items.STEEL_ARM.cost, {
@@ -3270,9 +3280,6 @@
       if (activeChain()) {
         return { queen: queen, level: level, ready: false, price: price, hint: '连击中' };
       }
-      if (!R.queenBarrageTargets(queen, state.board).length) {
-        return { queen: queen, level: level, ready: false, price: price, hint: '无目标' };
-      }
       if (state.gold < price) {
         return { queen: queen, level: level, ready: false, price: price, hint: String(price) };
       }
@@ -3284,7 +3291,7 @@
       var st = queenBarrageStatus();
       if (!st.ready) {
         sfx('error');
-        setMessage(st.queen ? '后·弹幕暂不可用（' + st.hint + '）：需要 Lv2+ 的后、你的回合、且场上有目标。' :
+        setMessage(st.queen ? '后·弹幕暂不可用（' + st.hint + '）：需要 Lv2+ 的后、你的回合与足够金币。' :
           '场上没有后，无法发动弹幕。', 'warn');
         refreshAll();
         return;
@@ -3327,6 +3334,11 @@
       (res.events || []).forEach(function (ev) {
         if (ev.type === 'barrage') {
           hits = ev.hits || [];
+          if (!hits.length) {
+            (ev.rays || []).forEach(function (ray) {
+              pushFx({ type: 'beam', from: from, to: { row: ray.row, col: ray.col }, color: '#f3a6ff' });
+            });
+          }
           hits.forEach(function (hit) {
             pushFx({ type: 'beam', from: from, to: { row: hit.row, col: hit.col }, color: '#f3a6ff' });
             pushFx({ type: 'ring', row: hit.row, col: hit.col, color: '#d982ff' });
@@ -3365,7 +3377,9 @@
         pushFx({ type: 'shake' });
         setTimeout(function () { sfx('die'); }, 80);
       }
-      var msg = '【后】八方向弹幕，命中 ' + hits.length + ' 个目标（-' + fmtHp(D.plantLevelStats(chapterOf(), KIND.QUEEN, st.level).attack) + '）';
+      var msg = hits.length
+        ? '【后】八方向弹幕，命中 ' + hits.length + ' 个目标（-' + fmtHp(D.plantLevelStats(chapterOf(), KIND.QUEEN, st.level).attack) + '）'
+        : '【后】八方向弹幕空放，未命中任何目标（-' + fmtHp(D.plantLevelStats(chapterOf(), KIND.QUEEN, st.level).attack) + '）';
       if (res.killed.length) msg += ' · 击杀 ' + res.killed.length;
       if (res.knocked && res.knocked.length) msg += ' · 击退 ' + res.knocked.length;
       if (res.bossTransform) {
@@ -3533,15 +3547,44 @@
       }, rewards.length * 110 + 780);
     }
 
-    function buyTrap() {
+    function armTrapMode() {
       if (!shopOpen()) return;
-      cancelModeSilent();
+      var spec = D.itemSpec(2, 'TRAP');
+      var trap = state.chapterState && state.chapterState.trap;
+      if (trap) {
+        sfx('error');
+        setMessage(UI.reasonText({ reason: 'trap_already_active' }), 'warn');
+        return;
+      }
+      if (state.gold < spec.cost) {
+        sfx('error');
+        setMessage(UI.reasonText({ reason: 'insufficient_gold', details: { need: spec.cost, have: state.gold } }), 'warn');
+        return;
+      }
+      ui.gainerArmed = null;
+      ui.cartX8Armed = false;
+      ui.itemArmed = null;
+      ui.mode = 'TRAP';
+      ui.pendingKind = null;
+      ui.placeHints = [];
+      clearSelection();
+      sfx('click');
+      setMessage('地板陷阱（' + spec.cost + ' 金币）：点一个没有僵尸和植物的空格布置（全盘任意行），也可把道具拖到空格上。僵尸踩中即死；植物踩中同样会被处决。', 'info');
+      refreshAll();
+    }
+
+    function tryTrap(sq) {
+      if (!state || !ui) return;
+      if (!shopOpen()) return;
       try {
-        var res = SH.buyItem(state, 'TRAP');
-        sfx('plant');
-        pushFx({ type: 'ring', row: res.trap.row, col: res.trap.col, color: '#9c7bff' });
-        setMessage('地板陷阱已布置在 ' + B.toAlgebraic(res.trap.row, res.trap.col) + '（-' + res.price +
-          ' 金币）：僵尸踩中即死，船长踩中 -' + fmtHp(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE) + ' 血。', 'success');
+        var res = SH.buyItem(state, 'TRAP', { row: sq.row, col: sq.col });
+        sfx('trap');
+        pushFx({ type: 'ring', row: sq.row, col: sq.col, color: '#9c7bff' });
+        ui.mode = 'IDLE';
+        ui.placeHints = [];
+        setMessage('地板陷阱已布置在 ' + B.toAlgebraic(sq.row, sq.col) + '（-' + res.price +
+          ' 金币）：僵尸踩中即死，船长踩中 -' + fmtHp(D.CH2_ECONOMY.TRAP_BOSS_DAMAGE) +
+          ' 血；植物踩中同样会被处决。', 'success');
         refreshAll();
       } catch (err) {
         sfx('error');
@@ -3590,7 +3633,8 @@
       SHOVEL: '铲子模式',
       CART: '推车模式',
       POTION_KIND: '超能药水',
-      STEEL_ARM: '钢铁之臂'
+      STEEL_ARM: '钢铁之臂',
+      TRAP: '地板陷阱'
     };
 
     function stripBtn(label, handler, opts) {
@@ -3634,6 +3678,7 @@
       if (ui.mode === 'CART') return '小推车：点一列清除该列僵尸';
       if (ui.mode === 'POTION_KIND') return '药水：点一个兵种卡使其瞬间满级';
       if (ui.mode === 'STEEL_ARM') return '钢铁之臂：点一个植物装备（仅本关生效、铲除不退装备费；象不后撤、马不践踏，车仍可冲撞）';
+      if (ui.mode === 'TRAP') return '地板陷阱：点一个没有僵尸和植物的空格布置（全盘任意行；僵尸踩中即死，植物踩中同样会被处决，船长 -1/3 血）';
       return MODE_HINT[ui.mode] || '';
     }
 
@@ -4142,6 +4187,11 @@
         return;
       }
 
+      if (ui.mode === 'TRAP') {
+        tryTrap(sq);
+        return;
+      }
+
       if (state.phase === PHASE.PLACEMENT) {
         handlePlacementClick(sq, cell);
         return;
@@ -4299,9 +4349,16 @@
         refreshAll();
         return;
       }
-      sfx('step');
-      pushFx({ type: 'ring', row: to.row, col: to.col, color: '#8fd14f' });
+      sfx(res.trapAlly ? 'trap' : 'step');
+      pushFx({ type: 'ring', row: to.row, col: to.col, color: res.trapAlly ? '#c07bff' : '#8fd14f' });
+      if (res.trapAlly) {
+        pushFx({ type: 'float', row: to.row, col: to.col, text: '友伤!', color: '#d6a3ff', delay: 120 });
+        pushFx({ type: 'shake' });
+      }
       clearSelection();
+      var trapMsg = res.trapAlly
+        ? '友伤：' + UI.kindLabel(res.trapAlly.kind) + ' 踩中地板陷阱被处决！陷阱已消耗。'
+        : null;
       if (res.needsPromotion) {
         beginPromotion({ row: to.row, col: to.col });
         sfx('promote');
@@ -4310,12 +4367,23 @@
         return;
       }
       refreshAll();
-      if (res.ended) { handleWaveCleared(); return; }
+      if (res.ended) {
+        if (state.phase === PHASE.LOST) {
+          finishLose(trapMsg ? trapMsg + ' 第 ' + state.level + ' 天失守。' : null);
+          return;
+        }
+        if (trapMsg) setMessage(trapMsg, 'warn');
+        handleWaveCleared();
+        return;
+      }
       if (res.timePaused) {
-        setMessage('时空爆弹：僵尸时间暂停，你可以再行动一次。', 'success');
+        setMessage(trapMsg
+          ? trapMsg + ' 时空爆弹：僵尸时间暂停，你可以再行动一次。'
+          : '时空爆弹：僵尸时间暂停，你可以再行动一次。', trapMsg ? 'warn' : 'success');
         refreshAll();
         return;
       }
+      if (trapMsg) setMessage(trapMsg, 'warn');
       runZombiePhase();
     }
 
@@ -4353,7 +4421,7 @@
       var out = [];
       for (var r = D.PLANT_ROW_MIN; r <= D.PLANT_ROW_MAX; r += 1) {
         for (var c = 1; c <= 8; c += 1) {
-          if (!B.getCell(state.board, r, c)) out.push({ row: r, col: c });
+          if (!B.getCell(state.board, r, c) && !SH.trapAt(state, r, c)) out.push({ row: r, col: c });
         }
       }
       return out;
@@ -4609,6 +4677,14 @@
           pushFx({ type: 'shake', delay: 120 });
         }
       });
+      if (res.trapAlly) {
+        var trapAllyMsg = '友伤：' + UI.kindLabel(res.trapAlly.kind) + ' 踩中地板陷阱被处决！陷阱已消耗';
+        pushFx({ type: 'ring', row: res.trapAlly.at.row, col: res.trapAlly.at.col, color: '#c07bff', delay: 180 });
+        pushFx({ type: 'float', row: res.trapAlly.at.row, col: res.trapAlly.at.col, text: '友伤!', color: '#d6a3ff', delay: 220 });
+        pushFx({ type: 'shake', delay: 180 });
+        animMs = Math.max(animMs, 380);
+        sfx('trap');
+      }
       if (hadCharge) sfx('charge');
       if (hadExecute) sfx('execute');
       if (hadVolley) sfx('volley');
@@ -4631,6 +4707,7 @@
       if (res.lost.length) msg += ' · 反冲坠海 ' + res.lost.length;
       if (hadTrample) msg += ' · 践踏他们！';
       if (res.extraTurn) msg += ' · 获得额外回合';
+      if (typeof trapAllyMsg === 'string') msg += ' · ' + trapAllyMsg;
       if (res.bossTransform) {
         msg += ' · 船长变身！';
         (res.bossTransform.spawned || []).forEach(function (sp) {
@@ -4641,7 +4718,7 @@
       var greedy = collectGreedyRewards(res.greedyRewards, res.bossTransform);
       var greedySum = greedy.reduce(function (s, r) { return s + r.gold; }, 0);
       if (greedySum > 0) msg += ' · 贪婪金币 +' + greedySum;
-      setMessage(msg, res.killed.length ? 'warn' : 'success');
+      setMessage(msg, (res.killed.length || res.trapAlly) ? 'warn' : 'success');
       clearSelection();
       var coinsPlayed = false;
       function playCoinsOnce() {
@@ -4652,6 +4729,10 @@
       if (res.ended) {
         refreshAll();
         playCoinsOnce();
+        if (state.phase === PHASE.LOST) {
+          finishLose(typeof trapAllyMsg === 'string' ? trapAllyMsg + '……第 ' + state.level + ' 天失守。' : null);
+          return;
+        }
         handleWaveCleared();
         return;
       }
@@ -4712,6 +4793,16 @@
     }
 
     // —— 僵尸回合回放 ——
+    function finishLose(msg) {
+      ui.locked = true;
+      meta.bestDay = Math.max(meta.bestDay, state.level);
+      saveMetaSafe();
+      sfx('lose');
+      setMessage(msg || ('王被击倒……第 ' + state.level + ' 天失守。'), 'error');
+      refreshAll();
+      showResult();
+    }
+
     function runZombiePhase() {
       if (!state || state.phase !== PHASE.ZOMBIE_TURN) { refreshAll(); return; }
       var token = actionToken;
@@ -5091,7 +5182,7 @@
       var rowMax = kind === KIND.PAWN ? D.PAWN_PLANT_ROW : D.PLANT_ROW_MAX;
       for (var r = rowMin; r <= rowMax; r += 1) {
         for (var c = 1; c <= 8; c += 1) {
-          if (!B.getCell(state.board, r, c)) out.push({ row: r, col: c });
+          if (!B.getCell(state.board, r, c) && !SH.trapAt(state, r, c)) out.push({ row: r, col: c });
         }
       }
       return out;
@@ -5124,6 +5215,7 @@
       if (B.getCell(state.board, sq.row, sq.col)) return 'occupied';
       if (sq.row < D.PLANT_ROW_MIN || sq.row > D.PLANT_ROW_MAX) return 'row';
       if (piece.kind === KIND.PAWN && sq.row !== D.PAWN_PLANT_ROW) return 'pawnrow';
+      if (SH.trapAt(state, sq.row, sq.col)) return 'trap';
       return null;
     }
 
@@ -5156,6 +5248,7 @@
         sfx('error');
         if (invalid === 'occupied') setMessage('目标格已被占用，无法移动到该位置。', 'warn');
         else if (invalid === 'row') setMessage('布局调整只能移动到白方 1-4 行。', 'warn');
+        else if (invalid === 'trap') setMessage('该格已布置地板陷阱，不能放植物。', 'warn');
         else setMessage('兵只能留在第 2 行。', 'warn');
         refreshAll();
         return;
@@ -5298,6 +5391,7 @@
       if (id === 'SUPER_POTION') setMessage('药水：拖到兵种卡上，使其瞬间满级。', 'info');
       else if (id === 'CART') setMessage('推车：拖到棋盘某一列，清除该列僵尸。', 'info');
       else if (id === 'STEEL_ARM') setMessage('钢铁之臂：拖到一个植物上装备（仅本关生效、铲除不退装备费；象不后撤、马不践踏，车仍可冲撞；王/后不可装备）。', 'info');
+      else if (id === 'TRAP') setMessage('地板陷阱：拖到棋盘上的一个空格布置（不能有僵尸或植物；全盘任意行）。', 'info');
       else if (id === 'QUEEN_BARRAGE') setMessage('后·弹幕：拖到场上的后身上，向八个方向发射穿透弹幕。', 'info');
       else setMessage('推车×8：拖到棋盘任意处，清空全屏僵尸！', 'info');
       refreshAll();
@@ -5333,6 +5427,7 @@
       }
       if (id === 'CART') { buyCartColumn(sq.col); return; }
       if (id === 'CART_X8') { buyItemClick('CART_X8'); return; }
+      if (id === 'TRAP') { tryTrap(sq); return; }
       if (id === 'STEEL_ARM') { trySteelArm(sq); return; }
       refreshAll();
     }
@@ -5794,7 +5889,8 @@
           '道具可点击或拖拽：药水拖到兵种卡秒满级；推车拖到棋盘清一列；推车×8 点击需再点一次确认、拖到棋盘直接清屏；铲子拖到植物上半价返还。',
           '贪婪之瞳 / 时空爆弹也需再点一次确认购买；贪婪之瞳：非推车每击杀 1 个僵尸掉 25 金币；时空爆弹：本回合结束后僵尸暂停一回合，每关限一次；后·弹幕：后 Lv2+ 时双击道具或拖到后身上，消耗 400 金币与本次行动。',
           '所有二级僵尸（含第一章二级兵）首次受击免疫伤害并被击退一格；单次伤害超过其 10 倍生命时免疫失效（如后处决、践踏 999）。第二章车 Lv2 发射一颗穿透子弹，Lv3 起冲撞一次。',
-          '钢铁之臂：装备植物本关免疫伤害且战斗中不能移动；会禁锢象的后撤步与马的践踏连击，但不会阻止车的冲撞；仅装备的关卡生效，铲除只按植物半价返还。'
+          '钢铁之臂：装备植物本关免疫伤害且战斗中不能移动；会禁锢象的后撤步与马的践踏连击，但不会阻止车的冲撞；仅装备的关卡生效，铲除只按植物半价返还。',
+          '地板陷阱（第二章）：点道具卡再点棋盘空格（或把道具拖到空格）布置，该格必须没有僵尸和植物，全盘 1-8 行任意格；场上最多 1 个、触发前不能再买；僵尸踩中即死，船长 -1/3 最大生命；植物踩中同样会被处决（陷阱格不能种 / 移 / 升变植物）。'
         ]
       },
       {

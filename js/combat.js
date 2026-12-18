@@ -112,7 +112,7 @@
     if (!victim || victim.owner !== OWNER.ZOMBIE) return { hit: false };
     if (B.getCell(board, victim.row, victim.col) !== victim) return { hit: false };
     var at = { row: victim.row, col: victim.col };
-    if (zombieLevelOf(victim.kind) === 2 && dmg <= victim.maxHp * 10) {
+    if (zombieLevelOf(victim.kind) === 2 && dmg <= victim.maxHp * D.TIER2_IMMUNE_DAMAGE_MULTIPLIER) {
       var kb = applyKnockback(board, victim, dir);
       if (knocked) knocked.push(kb);
       events.push(knockbackEvent(at, kb, dmg));
@@ -299,13 +299,12 @@
     return { recoil: false };
   }
 
-  // 后·弹幕：八个方向无限穿透，无视友军阻挡；每个僵尸只结算一次
+  // 后·弹幕：八个方向无限穿透，无视友军阻挡；每个僵尸只结算一次；允许空放（0 命中仍然出弹幕事件）
   function queenBarrage(board, attacker, level, chapter) {
     if (!attacker || attacker.owner !== OWNER.PLANT || attacker.kind !== KIND.QUEEN) {
       throw E.gameError(REASON.NO_TARGET);
     }
     var targets = R.queenBarrageTargets(attacker, board);
-    if (!targets.length) throw E.gameError(REASON.NO_TARGET);
     var dmg = plantAttackAt(KIND.QUEEN, level, chapter || 1);
     var killed = [];
     var knocked = [];
@@ -317,7 +316,6 @@
       if (!victim || victim.owner !== OWNER.ZOMBIE) return;
       entries.push({ victim: victim, dir: directionFrom(attacker, sq) });
     });
-    if (!entries.length) throw E.gameError(REASON.NO_TARGET);
     entries.forEach(function (entry) {
       var before = events.length;
       var res = applyZombieHit(board, entry.victim, dmg, entry.dir, killed, events, knocked);
@@ -329,6 +327,7 @@
       type: 'barrage',
       from: { row: attacker.row, col: attacker.col },
       hits: hits,
+      rays: R.queenBarrageRays(attacker),
       damage: dmg
     });
     return { killed: killed, knocked: knocked, events: events, lost: [], hits: hits, damage: dmg };
@@ -499,22 +498,40 @@
     return { moved: moved, dead: dead, reshaped: reshaped, dir: { dr: dr, dc: dc } };
   }
 
-  // 僵尸攻击：单目标；钢铁之臂免疫
-  function zombieAttack(board, attacker, target) {
+  // 被击败的植物变异（config.js DEFEATED_PLANT_MUTATES）：原地生成同兵种同等级的僵尸，
+  // 植物等级超过该类僵尸最高形态时取最高形态。开关关闭时什么都不做。
+  function spawnMutant(state, board, victim) {
+    if (!D.CONFIG || !D.CONFIG.DEFEATED_PLANT_MUTATES) return null;
+    if (!victim || victim.owner !== OWNER.PLANT) return null;
+    board = board || (state && state.board);
+    if (!board || !B.isInBounds(victim.row, victim.col)) return null;
+    if (B.getCell(board, victim.row, victim.col) !== null) return null;
+    var chapter = state && state.chapter === 2 ? 2 : 1;
+    var level = (state && state.species && state.species.level && state.species.level[victim.kind]) || 1;
+    var zKind = D.mutantZombieKind(chapter, victim.kind, level);
+    if (!zKind) return null;
+    var piece = B.createPiece({ kind: zKind, row: victim.row, col: victim.col, chapter: chapter });
+    B.setCell(board, victim.row, victim.col, piece);
+    return piece;
+  }
+
+  // 僵尸攻击：单目标；钢铁之臂免疫。state 可选（变异需要兵种等级）
+  function zombieAttack(board, attacker, target, state) {
     if (!attacker || attacker.owner !== OWNER.ZOMBIE) {
       throw E.gameError(REASON.NOT_OWN_PIECE);
     }
     var dmg = D.ZOMBIES[attacker.kind].attack;
     var victim = B.getCell(board, target.row, target.col);
     if (victim && victim.owner === OWNER.PLANT && victim.armored) {
-      return { damage: 0, killed: null, blocked: true };
+      return { damage: 0, killed: null, blocked: true, mutated: null };
     }
     var killed = applyDamage(board, target.row, target.col, dmg);
-    return { damage: dmg, killed: killed, blocked: false };
+    var mutated = killed ? spawnMutant(state || { chapter: attacker.chapter, board: board }, board, killed) : null;
+    return { damage: dmg, killed: killed, blocked: false, mutated: mutated };
   }
 
-  // 尸王移动后 3×3 强杀（只杀植物；钢铁之臂免疫）
-  function kingSlay(board, king) {
+  // 尸王移动后 3×3 强杀（只杀植物；钢铁之臂免疫）；被处决的植物按开关变异，追加到 mutatedOut
+  function kingSlay(board, king, state, mutatedOut) {
     if (king.kind !== KIND.ZOMBIE_KING) return [];
     var slain = [];
     for (var dr = -1; dr <= 1; dr += 1) {
@@ -526,6 +543,8 @@
         if (cell && cell.owner === OWNER.PLANT && !cell.armored) {
           slain.push(cell);
           B.setCell(board, r, c, null);
+          var mutant = spawnMutant(state || { chapter: 1, board: board }, board, cell);
+          if (mutant && mutatedOut) mutatedOut.push(mutant);
         }
       }
     }
@@ -539,6 +558,7 @@
     grantGreedyReward: grantGreedyReward,
     grantGreedyKills: grantGreedyKills,
     applyKnockback: applyKnockback,
+    spawnMutant: spawnMutant,
     zombieAttack: zombieAttack,
     kingSlay: kingSlay
   };

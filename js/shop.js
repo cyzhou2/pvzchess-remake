@@ -33,6 +33,11 @@
     return row >= D.PLANT_ROW_MIN && row <= D.PLANT_ROW_MAX;
   }
 
+  function trapAt(state, row, col) {
+    var trap = state.chapterState && state.chapterState.trap;
+    return !!trap && trap.row === row && trap.col === col;
+  }
+
   function buyAndPlacePlant(state, kind, row, col) {
     if (PLANT_KINDS.indexOf(kind) < 0) throw E.gameError(REASON.NOT_PLANT_KIND);
     if (!B.isInBounds(row, col)) throw E.gameError(REASON.OUT_OF_BOUNDS);
@@ -41,6 +46,7 @@
       throw E.gameError(REASON.OUT_OF_PLANT_BOUNDS);
     }
     if (B.getCell(state.board, row, col) !== null) throw E.gameError(REASON.CELL_OCCUPIED);
+    if (trapAt(state, row, col)) throw E.gameError(REASON.TRAP_CELL_BLOCKED);
     var spec = D.plantSpec(chapterOf(state), kind);
     if (countKind(state.board, kind) >= spec.maxCount) {
       throw E.gameError(REASON.KIND_MAX_COUNT_REACHED, { kind: kind });
@@ -85,6 +91,7 @@
       throw E.gameError(REASON.OUT_OF_PLANT_BOUNDS);
     }
     if (B.getCell(state.board, to.row, to.col) !== null) throw E.gameError(REASON.CELL_OCCUPIED);
+    if (trapAt(state, to.row, to.col)) throw E.gameError(REASON.TRAP_CELL_BLOCKED);
     B.setCell(state.board, from.row, from.col, null);
     piece.row = to.row;
     piece.col = to.col;
@@ -165,7 +172,7 @@
     }
     if (itemId === 'TRAP') {
       if (state.chapterState && state.chapterState.trap) throw E.gameError(REASON.TRAP_ALREADY_ACTIVE);
-      if (!availableTrapCells(state).length) throw E.gameError(REASON.NO_EMPTY_CELL);
+      validateTrapTarget(state, arg);
     }
     if (itemId === 'STEEL_ARM') {
       if (steelArmCount(state) >= D.CH2_ECONOMY.STEEL_ARM_MAX) throw E.gameError(REASON.STEEL_ARM_LIMIT);
@@ -212,9 +219,17 @@
     if (piece.armored) throw E.gameError(REASON.STEEL_ARM_INVALID_TARGET);
   }
 
+  function validateTrapTarget(state, arg) {
+    if (!arg || typeof arg.row !== 'number' || typeof arg.col !== 'number') {
+      throw E.gameError(REASON.TRAP_CELL_INVALID);
+    }
+    if (!B.isInBounds(arg.row, arg.col)) throw E.gameError(REASON.TRAP_CELL_INVALID);
+    if (B.getCell(state.board, arg.row, arg.col) !== null) throw E.gameError(REASON.TRAP_CELL_INVALID);
+  }
+
   function availableTrapCells(state) {
     var out = [];
-    for (var row = 6; row <= 8; row += 1) {
+    for (var row = 1; row <= D.BOARD_SIZE; row += 1) {
       for (var col = 1; col <= D.BOARD_SIZE; col += 1) {
         if (B.getCell(state.board, row, col) === null) out.push({ row: row, col: col });
       }
@@ -223,17 +238,9 @@
   }
 
   function placeTrap(state, arg) {
-    var cells = availableTrapCells(state);
-    if (!cells.length) throw E.gameError(REASON.NO_EMPTY_CELL);
-    var pick;
-    if (arg && typeof arg.row === 'number' && typeof arg.col === 'number') {
-      pick = cells.filter(function (c) { return c.row === arg.row && c.col === arg.col; })[0];
-      if (!pick) throw E.gameError(REASON.CELL_OCCUPIED);
-    } else {
-      pick = cells[Math.floor(Math.random() * cells.length)];
-    }
-    state.chapterState.trap = { row: pick.row, col: pick.col };
-    return pick;
+    validateTrapTarget(state, arg);
+    state.chapterState.trap = { row: arg.row, col: arg.col };
+    return state.chapterState.trap;
   }
 
   function equipSteelArm(state, arg) {
@@ -467,6 +474,7 @@
     vampireBookPrice: vampireBookPrice,
     activeShovel: activeShovel,
     steelArmCount: steelArmCount,
+    trapAt: trapAt,
     availableTrapCells: availableTrapCells,
     resolvePurchase: resolvePurchase,
     buyItem: buyItem,

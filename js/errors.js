@@ -39,6 +39,8 @@
     VAMPIRE_BOOK_AT_MAX: 'vampire_book_at_max',
     LEVEL_OUT_OF_RANGE: 'level_out_of_range',
     TRAP_ALREADY_ACTIVE: 'trap_already_active',
+    TRAP_CELL_INVALID: 'trap_cell_invalid',
+    TRAP_CELL_BLOCKED: 'trap_cell_blocked',
     NO_EMPTY_CELL: 'no_empty_cell',
     SHOVEL_ALREADY_OWNED: 'shovel_already_owned',
     NO_SHOVEL: 'no_shovel',

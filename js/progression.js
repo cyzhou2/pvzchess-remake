@@ -143,6 +143,25 @@
     }
     // 钢铁之臂禁锢马的践踏与连击：照常攻击但不触发践踏
     var trample = attacker.armored ? null : applyKnightTrample(state.board, attacker, level, res.killed, res.events);
+    // 友伤：攻击后位移（象后坐 / 马践踏）落到陷阱格 -> 植物被处决
+    var trapAlly = BOSS.triggerTrapOnPlant(state, attacker);
+    if (trapAlly) {
+      clearKnightChain(state);
+      var finTrap = finalizePlayerAction(state);
+      return {
+        killed: res.killed,
+        knocked: res.knocked,
+        events: res.events,
+        lost: res.lost || [],
+        bossTransform: bossTransform,
+        trample: trample,
+        trapAlly: trapAlly,
+        extraTurn: false,
+        timePaused: finTrap.timePaused,
+        greedyRewards: greedyRewards,
+        ended: finTrap.ended
+      };
+    }
     if (trample && trample.extraTurn && countZombies(state.board) > 0) {
       state.chapterState.knightChain = {
         row: attacker.row,
@@ -180,7 +199,7 @@
     };
   }
 
-  // 后·弹幕：消耗 400 金币与本次行动，八方向无限穿透
+  // 后·弹幕：消耗 400 金币与本次行动，八方向无限穿透；不要求射程内有僵尸，可空放
   function queenBarrageAction(state) {
     ensurePlayerTurn(state);
     if (getKnightChain(state)) throw E.gameError(REASON.KNIGHT_CHAIN_LOCKED);
@@ -191,7 +210,6 @@
     });
     var level = queen ? state.species.level[KIND.QUEEN] : 0;
     if (!queen || level < D.QUEEN_BARRAGE_MIN_LEVEL) throw E.gameError(REASON.QUEEN_BARRAGE_UNAVAILABLE);
-    if (!R.queenBarrageTargets(queen, state.board).length) throw E.gameError(REASON.NO_TARGET);
     var price = D.itemSpec(chapter, 'QUEEN_BARRAGE').cost;
     if (state.gold < price) {
       throw E.gameError(REASON.INSUFFICIENT_GOLD, { need: price, have: state.gold });
@@ -238,6 +256,12 @@
     piece.row = toPos.row;
     piece.col = toPos.col;
     B.setCell(state.board, toPos.row, toPos.col, piece);
+    // 友伤：己方植物移动到陷阱格 -> 植物被处决（不再升变）
+    var trapAlly = BOSS.triggerTrapOnPlant(state, piece);
+    if (trapAlly) {
+      var finTrapMove = finalizePlayerAction(state);
+      return { needsPromotion: null, ended: finTrapMove.ended, timePaused: finTrapMove.timePaused, trapAlly: trapAlly };
+    }
     if (piece.kind === KIND.PAWN && piece.row === D.PROMOTION_ROW) {
       return { needsPromotion: piece, ended: false, timePaused: false };
     }
@@ -253,6 +277,7 @@
 
   // 升变完成：落子后立即结束玩家行动（僵尸回合在升变后才结算）
   function finishPromotion(state, pawn, targetKind, dest) {
+    if (dest && SH.trapAt(state, dest.row, dest.col)) throw E.gameError(REASON.TRAP_CELL_BLOCKED);
     var level = state.species.level[targetKind];
     var newPiece = PR.promote(state.board, pawn, targetKind, dest, level, chapterOf(state));
     var fin = finalizePlayerAction(state);

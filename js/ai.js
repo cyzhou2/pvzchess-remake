@@ -43,7 +43,7 @@
       if (other.id === zombie.id) return;
       if (prestigeIndex(other.kind) > selfIdx) p += D.ZOMBIES[other.kind].iqPrestige;
     });
-    return Math.min(95, p);
+    return Math.min(D.ONLINE_PROBABILITY_CAP, p);
   }
 
   function isOnline(zombie, board, rand) {
@@ -103,7 +103,7 @@
       var victim = B.getCell(board, target.row, target.col);
       if (!victim) return { action: 'idle' };
       var targetKind = victim.kind;
-      var res = C.zombieAttack(board, zombie, target);
+      var res = C.zombieAttack(board, zombie, target, state);
       return {
         action: 'attack',
         from: { row: zombie.row, col: zombie.col },
@@ -111,6 +111,7 @@
         targetKind: targetKind,
         damage: res.damage,
         killed: B.snapshotPiece(res.killed),
+        mutated: B.snapshotPiece(res.mutated),
         hpAfter: res.killed ? 0 : victim.hp
       };
     }
@@ -131,12 +132,14 @@
       var dest = online ? pickOnlineMove(moves, state.board) : pickRandom(moves, rand);
       var from = { row: king.row, col: king.col };
       moveZombie(state.board, king, dest);
-      var slain = C.kingSlay(state.board, king);
+      var mutated = [];
+      var slain = C.kingSlay(state.board, king, state, mutated);
       events.push({
         step: i + 1,
         from: from,
         to: dest,
-        slain: slain.map(B.snapshotPiece)
+        slain: slain.map(B.snapshotPiece),
+        mutated: mutated.map(B.snapshotPiece)
       });
     }
     return { action: 'king_move', events: events };
@@ -150,7 +153,7 @@
     var victim = B.getCell(board, target.row, target.col);
     if (!victim) return null;
     var targetKind = victim.kind;
-    var res = C.zombieAttack(board, zombie, target);
+    var res = C.zombieAttack(board, zombie, target, state);
     return {
       action: 'attack',
       from: { row: zombie.row, col: zombie.col },
@@ -158,6 +161,7 @@
       targetKind: targetKind,
       damage: res.damage,
       killed: B.snapshotPiece(res.killed),
+      mutated: B.snapshotPiece(res.mutated),
       hpAfter: res.killed ? 0 : victim.hp
     };
   }
@@ -229,15 +233,25 @@
     return ch2ActionStandard(state, zombie, online, rand);
   }
 
+  // 回合开始时已在场的僵尸 id（本回合中途变异 / 召唤出来的僵尸不当回合行动）
+  function actingSet(board) {
+    var out = {};
+    B.listPieces(board).forEach(function (p) {
+      if (p.owner === OWNER.ZOMBIE) out[p.id] = true;
+    });
+    return out;
+  }
+
   // 训练场：普通僵尸只沿正下方行动；第 2 关的脚本尸马按固定路线绕后将军
   function runTrainingZombieTurn(state) {
     var board = state.board;
     var events = [];
+    var acting = actingSet(board);
     var lesson = D.trainingLevel(state.level);
     var knightPath = lesson && lesson.knightPath;
     PRESTIGE_ORDER.forEach(function (kind) {
       var cohort = B.listPieces(board).filter(function (p) {
-        return p.owner === OWNER.ZOMBIE && p.kind === kind;
+        return p.owner === OWNER.ZOMBIE && p.kind === kind && acting[p.id];
       });
       // 同列叠罗汉时由最下方的兵先走，整列才能一起前进一格
       if (kind === KIND.ZOMBIE_PAWN) {
@@ -281,12 +295,13 @@
             return;
           }
           var targetKind = occupant.kind;
-          var res = C.zombieAttack(board, z, down);
+          var res = C.zombieAttack(board, z, down, state);
           base.action = 'attack';
           base.target = down;
           base.targetKind = targetKind;
           base.damage = res.damage;
           base.killed = B.snapshotPiece(res.killed);
+          base.mutated = B.snapshotPiece(res.mutated);
           base.hpAfter = res.killed ? 0 : occupant.hp;
           events.push(base);
           return;
@@ -305,10 +320,11 @@
     var board = state.board;
     var events = [];
     if (state.chapter === 0) return runTrainingZombieTurn(state);
+    var acting = actingSet(board);
     if (state.chapter === 2) {
       CH2_ORDER.forEach(function (kind) {
         var cohort = B.listPieces(board).filter(function (p) {
-          return p.owner === OWNER.ZOMBIE && p.kind === kind;
+          return p.owner === OWNER.ZOMBIE && p.kind === kind && acting[p.id];
         });
         cohort.forEach(function (z) {
           var cell = B.getCell(board, z.row, z.col);
@@ -327,7 +343,7 @@
     }
     PRESTIGE_ORDER.forEach(function (kind) {
       var cohort = B.listPieces(board).filter(function (p) {
-        return p.owner === OWNER.ZOMBIE && p.kind === kind;
+        return p.owner === OWNER.ZOMBIE && p.kind === kind && acting[p.id];
       });
       cohort.forEach(function (z) {
         var cell = B.getCell(board, z.row, z.col);
@@ -345,6 +361,7 @@
           targetKind: evt.targetKind,
           damage: evt.damage,
           killed: evt.killed,
+          mutated: evt.mutated,
           hpAfter: evt.hpAfter,
           events: evt.events
         });

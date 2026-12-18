@@ -122,6 +122,25 @@
     return out;
   }
 
+  // 后·弹幕八条射线的终点（各方向到棋盘边缘），空放时给特效画满射线用
+  function queenBarrageRays(piece) {
+    var out = [];
+    for (var i = 0; i < QUEEN_DIRS.length; i += 1) {
+      var dr = QUEEN_DIRS[i][0];
+      var dc = QUEEN_DIRS[i][1];
+      var row = piece.row + dr;
+      var col = piece.col + dc;
+      var end = null;
+      while (B.isInBounds(row, col)) {
+        end = { row: row, col: col };
+        row += dr;
+        col += dc;
+      }
+      if (end) out.push(end);
+    }
+    return out;
+  }
+
   // 车冲刺候选：沿四个方向收集僵尸，遇到己方植物即被挡住；
   // 与 rookChargePath 保持一致，避免把无法冲刺的目标暴露给 UI 与自动攻击
   function rookChargeTargets(piece, board) {
@@ -419,6 +438,7 @@
     queenExecuteTargets: queenExecuteTargets,
     bishopVolleyTargets: bishopVolleyTargets,
     queenBarrageTargets: queenBarrageTargets,
+    queenBarrageRays: queenBarrageRays,
     rookChargeTargets: rookChargeTargets,
     rookChargePath: rookChargePath,
     zombieMoves: zombieMoves,
